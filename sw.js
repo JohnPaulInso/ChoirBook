@@ -1,6 +1,6 @@
 // (2026-07-13) bump sw shell cache to v49; prev: v48
-// (2026-07-13) bump cache to v133 for snackbar border removal; prev: v132
-const CACHE_NAME = 'songbook-shell-v133';
+// (2026-07-13) bump cache to v148 for slow 1.5s spinner & refined toast; prev: v147
+const CACHE_NAME = 'songbook-shell-v148';
 const SHELL_FILES = [
   './index.html',
   './css/style.css',
@@ -65,8 +65,9 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
+  const matchOpts = (url.origin === self.location.origin) ? { ignoreSearch: true } : { ignoreSearch: false };
   event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
+    caches.match(event.request, matchOpts).then((cachedResponse) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const clone = networkResponse.clone();

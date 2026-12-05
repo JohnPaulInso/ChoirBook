@@ -2693,9 +2693,10 @@ function syncLiturgicalDialogues(persist){
       existing.anchorPart = ls.anchorPart;
       existing.anchorPos = ls.anchorPos;
       existing.optionalLit = ls.optionalLit;
-      if((!existing.userEdited && existing.litVersion !== 6) || existing.title !== ls.title || (existing.id === 'lit-preface' && existing.body.includes('G       A         D'))){
+      // (2026-07-13) preserve user edits to liturgical dialogue pages in DB; prev: overwrote
+      if(!existing.userEdited && (existing.litVersion !== 6 || existing.title !== ls.title || (existing.id === 'lit-preface' && existing.body.includes('G       A         D')))){
         existing.title = ls.title;
-        if(!existing.userEdited || existing.body.includes('G       A         D')) existing.body = ls.body;
+        existing.body = ls.body;
         existing.litVersion = 6;
         LocalAdapter.set('song:'+existing.id, JSON.stringify(existing));
         if(persist) Store.saveSong(existing).catch(()=>{});
@@ -3142,25 +3143,51 @@ function renderAuthView(){
     };
   }
 }
-// (2026-07-13) full-width bottom snackbar with optional Undo button; prev: plain toast
+// (2026-07-13) polished frosted snackbar with status icon & swipe-down dismiss; prev: static
 let _activeToastEl = null;
 let _activeToastTimer = null;
 function showToast(msg, opts){
   if(_activeToastTimer){ clearTimeout(_activeToastTimer); _activeToastTimer = null; }
   if(_activeToastEl){ _activeToastEl.remove(); _activeToastEl = null; }
   const hasUndo = !!(opts && typeof opts.undo === 'function');
-  const duration = (opts && opts.duration) ? opts.duration : (hasUndo ? 4800 : 2500);
+  const duration = (opts && opts.duration) ? opts.duration : (hasUndo ? 4800 : 2800);
   const t = document.createElement('div');
   t.className = 'toast';
+
+  const lowerMsg = String(msg || '').toLowerCase();
+  const isWarn = /offline|failed|could not|cannot|pending|invalid|nothing|no songs|no lyrics|error/.test(lowerMsg);
+  const isSuccess = !isWarn && /synced|saved|copied|restored|imported|exported|updated|created|added|downloaded|undid/.test(lowerMsg);
+  const iconEl = document.createElement('span');
+  iconEl.className = 'toast-icon' + (isSuccess ? ' is-success' : (isWarn ? ' is-warn' : ''));
+  iconEl.innerHTML = isSuccess
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+    : (isWarn
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>');
+  t.appendChild(iconEl);
+
   const msgEl = document.createElement('span');
   msgEl.className = 'toast-msg';
   msgEl.textContent = msg;
   t.appendChild(msgEl);
-  const dismiss = ()=>{
+
+  let dismissed = false;
+  const dismiss = (swipedOut = false)=>{
+    if(dismissed) return;
+    dismissed = true;
     if(_activeToastTimer){ clearTimeout(_activeToastTimer); _activeToastTimer = null; }
-    t.classList.remove('show');
-    setTimeout(()=>{ if(t.parentNode) t.remove(); if(_activeToastEl === t) _activeToastEl = null; }, 240);
+    t.classList.remove('is-dragging');
+    t.style.transform = '';
+    t.style.opacity = '';
+    if(swipedOut){
+      t.classList.add('is-dismissing');
+    } else {
+      t.classList.remove('show');
+    }
+    if(_activeToastEl === t) document.body.classList.remove('has-active-toast');
+    setTimeout(()=>{ if(t.parentNode) t.remove(); if(_activeToastEl === t) _activeToastEl = null; }, 220);
   };
+
   if(hasUndo){
     const uBtn = document.createElement('button');
     uBtn.type = 'button';
@@ -3169,15 +3196,55 @@ function showToast(msg, opts){
     uBtn.onclick = async (e)=>{
       e.stopPropagation();
       uBtn.disabled = true;
-      dismiss();
+      dismiss(false);
       try{ await opts.undo(); }catch(err){ console.error('Undo failed:', err); }
     };
     t.appendChild(uBtn);
   }
+
+  // Swipe down to dismiss with live tracking (touch + pointer)
+  let dragStartY = 0, dragDy = 0, isDraggingToast = false;
+  const startDrag = (clientY, targetEl)=>{
+    if(dismissed || (targetEl && targetEl.closest('button'))) return;
+    isDraggingToast = true;
+    dragStartY = clientY;
+    dragDy = 0;
+    if(_activeToastTimer){ clearTimeout(_activeToastTimer); _activeToastTimer = null; }
+    t.classList.add('is-dragging');
+  };
+  const moveDrag = (clientY)=>{
+    if(!isDraggingToast || dismissed) return;
+    dragDy = Math.max(0, clientY - dragStartY);
+    if(dragDy > 0){
+      t.style.transform = 'translate3d(0,' + Math.round(dragDy) + 'px,0)';
+      t.style.opacity = String(Math.max(0.15, 1 - dragDy / 85));
+    }
+  };
+  const endDrag = ()=>{
+    if(!isDraggingToast || dismissed) return;
+    isDraggingToast = false;
+    t.classList.remove('is-dragging');
+    if(dragDy >= 24){
+      dismiss(true);
+    } else {
+      t.style.transform = '';
+      t.style.opacity = '';
+      _activeToastTimer = setTimeout(()=> dismiss(false), 1800);
+    }
+  };
+  t.addEventListener('touchstart', (e)=>{ if(e.touches && e.touches.length === 1) startDrag(e.touches[0].clientY, e.target); }, { passive: true });
+  t.addEventListener('touchmove', (e)=>{ if(isDraggingToast && e.touches && e.touches.length === 1){ if(e.cancelable) e.preventDefault(); moveDrag(e.touches[0].clientY); } }, { passive: false });
+  t.addEventListener('touchend', endDrag, { passive: true });
+  t.addEventListener('touchcancel', endDrag, { passive: true });
+  t.addEventListener('pointerdown', (e)=>{ if(e.pointerType !== 'touch' && e.button === 0){ startDrag(e.clientY, e.target); try{ t.setPointerCapture(e.pointerId); }catch(err){} } });
+  t.addEventListener('pointermove', (e)=>{ if(e.pointerType !== 'touch') moveDrag(e.clientY); });
+  t.addEventListener('pointerup', (e)=>{ if(e.pointerType !== 'touch') endDrag(); });
+
   document.body.appendChild(t);
   _activeToastEl = t;
+  document.body.classList.add('has-active-toast');
   requestAnimationFrame(()=>t.classList.add('show'));
-  _activeToastTimer = setTimeout(dismiss, duration);
+  _activeToastTimer = setTimeout(()=> dismiss(false), duration);
 }
 
 /* ============================================================
@@ -3308,6 +3375,29 @@ function parseGSMA(text, overrideFolder){
       body = body.replace(/^[ \t]*(?:setlists?|massplans?|mass_plans?)[ \t]*:[ \t]*[^\r\n]+\n?/im, '');
     }
 
+    // (2026-07-13) parse rich Choir Book Pro metadata (flag, speed, details); prev: dropped
+    let cbpMeta = null;
+    const cbpMatch = /^[ \t]*cbp_meta[ \t]*:[ \t]*(\{[^\r\n]+\})[ \t]*$/im.exec(body);
+    if(cbpMatch){
+      try{ cbpMeta = JSON.parse(cbpMatch[1]); }catch(e){ cbpMeta = null; }
+      body = body.replace(/^[ \t]*cbp_meta[ \t]*:[ \t]*\{[^\r\n]+\}[ \t]*\n?/im, '');
+    }
+    const readDir = (re)=>{
+      const m = re.exec(body);
+      if(!m) return null;
+      body = body.replace(re, '');
+      return m[1].trim();
+    };
+    const dirFlag = readDir(/^[ \t]*flag[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+    const dirSpeed = readDir(/^[ \t]*speed[ \t]*:[ \t]*(\d+)[ \t]*\n?/im);
+    const dirArtist = readDir(/^[ \t]*artist[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+    const dirKey = readDir(/^[ \t]*key[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+    const dirCapo = readDir(/^[ \t]*capo[ \t]*:[ \t]*(\d+)[ \t]*\n?/im);
+    const dirTimeSig = readDir(/^[ \t]*timesig[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+    const dirStyle = readDir(/^[ \t]*style[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+    const dirInstrument = readDir(/^[ \t]*instrument[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+    const dirFavorite = readDir(/^[ \t]*favorite[ \t]*:[ \t]*([^\r\n]+)[ \t]*\n?/im);
+
     const bodyLineArr = body.split('\n');
     for(let li=0; li<bodyLineArr.length; li++){
       const t = bodyLineArr[li].trim();
@@ -3341,28 +3431,50 @@ function parseGSMA(text, overrideFolder){
     body = normalizeBodyChordLines(body);
     body = body.replace(/\n{3,}/g, '\n\n').trim();
 
-    songs.push({
+    const hdrDur = parseInt(header.duration, 10);
+    const hdrDelay = parseInt(header.delay, 10);
+    const parsedSpeed = (cbpMeta && typeof cbpMeta.viewerScrollSpeed === 'number')
+      ? cbpMeta.viewerScrollSpeed
+      : (dirSpeed ? parseInt(dirSpeed, 10) : (!isNaN(hdrDur) && hdrDur >= 1 && hdrDur <= 100 ? hdrDur : 30));
+    const parsedSong = {
       title: cleanTitle,
-      // (2026-07-13) infer composer artist on gsma import; prev: empty string
-      artist: inferSongArtist(cleanTitle, body) || '',
-      // (2026-07-13) detect key on gsma song import; prev: empty string
-      key: detectKeyFromBody(body) || '',
-      capo: 0,
-      tempo: tempo || 90,
-      timeSig: '4/4',
-      style: '',
-      instrument: '',
+      artist: (cbpMeta && cbpMeta.artist) || dirArtist || inferSongArtist(cleanTitle, body) || '',
+      key: (cbpMeta && cbpMeta.key) || dirKey || detectKeyFromBody(body) || '',
+      capo: (cbpMeta && typeof cbpMeta.capo === 'number') ? cbpMeta.capo : (dirCapo ? (parseInt(dirCapo, 10) || 0) : 0),
+      tempo: (cbpMeta && cbpMeta.tempo) || tempo || 90,
+      timeSig: (cbpMeta && cbpMeta.timeSig) || dirTimeSig || '4/4',
+      style: (cbpMeta && cbpMeta.style) || dirStyle || '',
+      instrument: (cbpMeta && cbpMeta.instrument) || dirInstrument || '',
       categories: songFolders,
       massParts,
       importedSetlists: songSetlists,
-      favorite: false,
-      transposeOffset: 0,
-      viewerFontSize: 15,
-      viewerScrollSpeed: 30,
+      favorite: (cbpMeta && typeof cbpMeta.favorite === 'boolean') ? cbpMeta.favorite : (dirFavorite ? /^(true|1|yes)$/i.test(dirFavorite) : false),
+      transposeOffset: (cbpMeta && typeof cbpMeta.transposeOffset === 'number') ? cbpMeta.transposeOffset : 0,
+      viewerFontSize: (cbpMeta && typeof cbpMeta.viewerFontSize === 'number') ? cbpMeta.viewerFontSize : 15,
+      viewerScrollSpeed: parsedSpeed,
+      scrollDelay: (cbpMeta && typeof cbpMeta.scrollDelay === 'number') ? cbpMeta.scrollDelay : (!isNaN(hdrDelay) ? hdrDelay : 7),
       referenceUrl,
       importedGuid: header.songguid || null,
       body
-    });
+    };
+    const resolvedFlag = (cbpMeta && cbpMeta.flag !== undefined) ? cbpMeta.flag : (dirFlag || undefined);
+    if(resolvedFlag !== undefined) parsedSong.flag = resolvedFlag;
+    if(cbpMeta){
+      parsedSong._hasCbpMeta = true;
+      if(cbpMeta.viewerFontSizes && typeof cbpMeta.viewerFontSizes === 'object') parsedSong.viewerFontSizes = cbpMeta.viewerFontSizes;
+      if(cbpMeta.viewerScrollSpeeds && typeof cbpMeta.viewerScrollSpeeds === 'object') parsedSong.viewerScrollSpeeds = cbpMeta.viewerScrollSpeeds;
+      if(cbpMeta.viewerAutoscrollByDevice && typeof cbpMeta.viewerAutoscrollByDevice === 'object') parsedSong.viewerAutoscrollByDevice = cbpMeta.viewerAutoscrollByDevice;
+      if(typeof cbpMeta.introMelody === 'string') parsedSong.introMelody = cbpMeta.introMelody;
+      if(typeof cbpMeta.introMelodyCollapsed === 'boolean') parsedSong.introMelodyCollapsed = cbpMeta.introMelodyCollapsed;
+      if(typeof cbpMeta.hideCueCard === 'boolean') parsedSong.hideCueCard = cbpMeta.hideCueCard;
+      if(cbpMeta.pptZooms && typeof cbpMeta.pptZooms === 'object') parsedSong.pptZooms = cbpMeta.pptZooms;
+      if(typeof cbpMeta.pptLinesPerSlide === 'number') parsedSong.pptLinesPerSlide = cbpMeta.pptLinesPerSlide;
+      if(cbpMeta.pptLinesByDevice && typeof cbpMeta.pptLinesByDevice === 'object') parsedSong.pptLinesByDevice = cbpMeta.pptLinesByDevice;
+      if(typeof cbpMeta.pptSlideIndex === 'number') parsedSong.pptSlideIndex = cbpMeta.pptSlideIndex;
+      if(typeof cbpMeta.psalmLyrics === 'string') parsedSong.psalmLyrics = cbpMeta.psalmLyrics;
+      if(Array.isArray(cbpMeta.psalmSlots)) parsedSong.psalmSlots = cbpMeta.psalmSlots;
+    }
+    songs.push(parsedSong);
   });
 
   return { folderName, songs };
@@ -3389,19 +3501,80 @@ function generateGSMA(songs, defaultAuthor){
       ? state.setlists.filter(sl => (sl.items||[]).some(it => it.type==='song' && it.songId===s.id)).map(sl => sl.name)
       : [];
     if(slNames.length > 0) extra += `setlists: ${slNames.join(', ')}\n`;
+    // (2026-07-13) export flag, speed & full song details via cbp_meta; prev: omitted
+    const effFlag = (s.flag !== undefined && s.flag !== null) ? s.flag : ((getSongFlag(s) && getSongFlag(s).key) || 'none');
+    const metaPayload = {
+      flag: effFlag,
+      artist: s.artist || '',
+      key: s.key || '',
+      capo: Number(s.capo) || 0,
+      tempo: Number(s.tempo) || 90,
+      timeSig: s.timeSig || '4/4',
+      style: s.style || '',
+      instrument: s.instrument || '',
+      favorite: !!s.favorite,
+      transposeOffset: Number(s.transposeOffset) || 0,
+      viewerScrollSpeed: Number(s.viewerScrollSpeed) || 30,
+      scrollDelay: Number(s.scrollDelay) || 7,
+      viewerFontSize: Number(s.viewerFontSize) || 15
+    };
+    if(s.viewerFontSizes && typeof s.viewerFontSizes === 'object') metaPayload.viewerFontSizes = s.viewerFontSizes;
+    if(s.viewerScrollSpeeds && typeof s.viewerScrollSpeeds === 'object') metaPayload.viewerScrollSpeeds = s.viewerScrollSpeeds;
+    if(s.viewerAutoscrollByDevice && typeof s.viewerAutoscrollByDevice === 'object') metaPayload.viewerAutoscrollByDevice = s.viewerAutoscrollByDevice;
+    if(s.introMelody) metaPayload.introMelody = s.introMelody;
+    if(s.introMelodyCollapsed) metaPayload.introMelodyCollapsed = true;
+    if(s.hideCueCard) metaPayload.hideCueCard = true;
+    if(s.pptZooms && typeof s.pptZooms === 'object') metaPayload.pptZooms = s.pptZooms;
+    if(s.pptLinesPerSlide) metaPayload.pptLinesPerSlide = s.pptLinesPerSlide;
+    if(s.pptLinesByDevice && typeof s.pptLinesByDevice === 'object') metaPayload.pptLinesByDevice = s.pptLinesByDevice;
+    if(typeof s.pptSlideIndex === 'number') metaPayload.pptSlideIndex = s.pptSlideIndex;
+    if(s.psalmLyrics) metaPayload.psalmLyrics = s.psalmLyrics;
+    if(Array.isArray(s.psalmSlots)) metaPayload.psalmSlots = s.psalmSlots;
+    extra += `cbp_meta: ${JSON.stringify(metaPayload)}\n`;
     return `author="${authorEsc}";\nauthorguid="${aGuid}";\nsongguid="${sGuid}";\nsystem="false";\nsong="${title}";\ndelay="${delay}";\nduration="${duration}";\nsender="";\n${extra}${s.body || ''}\n`;
   }).join('\n');
 }
-function downloadGSMA(filename, content){
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+// (2026-07-13) save .gsma/.gsm to Android Downloads with push notification; prev: anchor only
+async function downloadGSMA(filename, content, toastPrefix){
+  const lower = String(filename || '').toLowerCase();
+  const safeBase = String(filename || 'Choir Book Pro').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+  const finalName = (lower.endsWith('.gsma') || lower.endsWith('.gsm')) ? safeBase : `${safeBase}.gsma`;
+  const cap = typeof window !== 'undefined' ? window.Capacitor : null;
+  if(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()){
+    try{
+      const gPlugin = (cap.Plugins && cap.Plugins.GoogleOneTap)
+        || (typeof cap.registerPlugin === 'function' ? cap.registerPlugin('GoogleOneTap') : null);
+      if(gPlugin && typeof gPlugin.saveFileToDownloads === 'function'){
+        const utf8Bytes = new TextEncoder().encode(String(content || ''));
+        let bin = '';
+        for(let i = 0; i < utf8Bytes.length; i++) bin += String.fromCharCode(utf8Bytes[i]);
+        const base64Data = btoa(bin);
+        const res = await gPlugin.saveFileToDownloads({
+          filename: finalName,
+          mimeType: 'application/octet-stream',
+          base64Data
+        });
+        const dir = (res && res.directory) ? res.directory : 'Downloads/ChoirBookPro';
+        showToast(`${toastPrefix || 'Exported'} — Saved to ${dir}/${finalName}`, { duration: 4200 });
+        return true;
+      }
+    }catch(err){
+      console.error('Native GSMA save failed:', err);
+      showToast('Export failed: ' + (err && err.message ? err.message : 'Storage error'));
+      return false;
+    }
+  }
+  const blob = new Blob([content], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename.endsWith('.gsma') ? filename : `${filename}.gsma`;
+  a.download = finalName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   setTimeout(()=> URL.revokeObjectURL(url), 2000);
+  if(toastPrefix) showToast(`${toastPrefix} ("${finalName}")`);
+  return true;
 }
 
 // (2026-07-13) only sync bundled gsma for master account; prev: loaded for all
@@ -4325,6 +4498,7 @@ function renderListView(animateChipScroll){
     ${colorBarHtml}
     <!-- (2026-07-13) list slider container with folder peek; prev: direct list-wrap -->
     <div class="list-slider-container" id="list-slider-container">
+      <div class="ptr-indicator ${window._ptrSyncingActive ? 'is-syncing' : ''}" id="ptr-indicator" aria-hidden="true" style="${window._ptrSyncingActive ? 'transform:translateY(14px);opacity:1;' : ''}"><div class="ptr-badge"><span class="ptr-spinner"></span></div></div>
       <div class="list-slider-track" id="list-slider-track">
         <!-- (2026-07-13) render folder & flag peeks; prev: folder peek only -->
         ${peekPrevHtml}
@@ -4410,6 +4584,93 @@ function renderListView(animateChipScroll){
       }
       updateFabNearBottom();
     }, { passive: true });
+
+    // (2026-07-13) hidden pull-to-refresh that verifies Firestore push & sync; prev: none
+    const ptrEl = document.getElementById('ptr-indicator');
+    const ptrLbl = ptrEl ? ptrEl.querySelector('.ptr-label') : null;
+    const ptrSpin = ptrEl ? ptrEl.querySelector('.ptr-spinner') : null;
+    let ptrStartX = 0, ptrStartY = 0, ptrPull = 0, ptrTracking = false, ptrSyncing = false;
+    const resetPtr = ()=>{
+      const livePtr = document.getElementById('ptr-indicator') || ptrEl;
+      if(!livePtr) return;
+      livePtr.classList.remove('is-dragging', 'is-ready', 'is-syncing');
+      livePtr.style.transform = 'translateY(-48px)';
+      livePtr.style.opacity = '0';
+      const liveSpin = livePtr.querySelector('.ptr-spinner');
+      if(liveSpin) liveSpin.style.transform = '';
+    };
+    initialLw.addEventListener('touchstart', (e)=>{
+      if(ptrSyncing || !ptrEl || !e.touches || e.touches.length !== 1) return;
+      if(initialLw.scrollTop > 1) return;
+      ptrStartX = e.touches[0].clientX;
+      ptrStartY = e.touches[0].clientY;
+      ptrPull = 0;
+      ptrTracking = true;
+    }, { passive: true });
+    initialLw.addEventListener('touchmove', (e)=>{
+      if(!ptrTracking || ptrSyncing || !ptrEl || !e.touches || e.touches.length !== 1) return;
+      if(initialLw.scrollTop > 1){ ptrTracking = false; ptrPull = 0; resetPtr(); return; }
+      const dx = e.touches[0].clientX - ptrStartX;
+      const dy = e.touches[0].clientY - ptrStartY;
+      if(Math.abs(dx) > Math.abs(dy) * 1.1 && Math.abs(dx) > 10){
+        ptrTracking = false; ptrPull = 0; resetPtr(); return;
+      }
+      if(dy > 14 && dy > Math.abs(dx) * 1.4){
+        ptrPull = Math.min(84, (dy - 14) * 0.5);
+        ptrEl.classList.add('is-dragging');
+        ptrEl.classList.toggle('is-ready', ptrPull >= 44);
+        const dropY = Math.round(-36 + Math.min(62, ptrPull * 0.92));
+        ptrEl.style.transform = 'translateY(' + dropY + 'px)';
+        ptrEl.style.opacity = String(Math.min(1, ptrPull / 34));
+        if(ptrSpin) ptrSpin.style.transform = 'rotate(' + Math.round(ptrPull * 5) + 'deg)';
+      }
+    }, { passive: true });
+    const finishPtr = async ()=>{
+      if(!ptrTracking) return;
+      ptrTracking = false;
+      const shouldSync = ptrPull >= 44;
+      ptrPull = 0;
+      if(!shouldSync || !ptrEl){ resetPtr(); return; }
+      ptrSyncing = true;
+      window._ptrSyncingActive = true;
+      ptrEl.classList.remove('is-dragging', 'is-ready');
+      ptrEl.classList.add('is-syncing');
+      ptrEl.style.transform = 'translateY(14px)';
+      ptrEl.style.opacity = '1';
+      if(ptrSpin) ptrSpin.style.transform = '';
+      const spinStart = Date.now();
+      try{
+        if(Store.mode === 'firebase' && typeof firebase !== 'undefined' && firebase.firestore){
+          if(typeof navigator !== 'undefined' && navigator.onLine === false){
+            await new Promise(r => setTimeout(r, 650));
+            showToast('Offline — changes saved locally, will sync when online');
+          } else {
+            // (2026-07-13) show slow spinner for 1.5s on pull-to-refresh; prev: 850ms
+            await flushOfflineDirtyQueue().catch(()=>{});
+            let timedOut = false;
+            const waitP = firebase.firestore().waitForPendingWrites().catch(()=>{});
+            const timeoutP = new Promise(r => setTimeout(()=>{ timedOut = true; r(); }, 6000));
+            await Promise.race([waitP, timeoutP]);
+            await loadAll().catch(()=>{});
+            const elapsed = Date.now() - spinStart;
+            if(elapsed < 1500) await new Promise(r => setTimeout(r, 1500 - elapsed));
+            const remaining = Object.keys(getOfflineDirtyMap()).length;
+            showToast(timedOut || remaining > 0 ? 'Some changes still pending — check connection' : 'All changes synced to cloud');
+          }
+        } else {
+          await new Promise(r => setTimeout(r, 650));
+          showToast('Local mode — sign in to sync to cloud');
+        }
+      }catch(err){
+        showToast('Could not verify cloud sync');
+      } finally {
+        ptrSyncing = false;
+        window._ptrSyncingActive = false;
+        resetPtr();
+      }
+    };
+    initialLw.addEventListener('touchend', finishPtr, { passive: true });
+    initialLw.addEventListener('touchcancel', ()=>{ ptrTracking = false; ptrPull = 0; resetPtr(); }, { passive: true });
     updateFabNearBottom();
   }
 
@@ -4566,8 +4827,7 @@ function renderListView(animateChipScroll){
       const selected = state.songs.filter(s=>state.checkedSongIds.includes(s.id));
       const scope = activeSl ? activeSl.name : (state.filterCat && state.filterCat !== 'All' ? state.filterCat : 'Selected Songs');
       const text = generateGSMA(selected, scope);
-      downloadGSMA(`${scope}.gsma`, text);
-      showToast(`Exported ${selected.length} song(s) to "${scope}.gsma"`);
+      downloadGSMA(`${scope}.gsma`, text, `Exported ${selected.length} song(s)`);
     };
   }
   const batchDelBtn = document.getElementById('btn-batch-delete');
@@ -5252,8 +5512,12 @@ function openViewer(id, fromSetlistId, preferredMassPart){
   autoscrollFloatPos = (state.songScrollPositions && state.songScrollPositions[id]) ? state.songScrollPositions[id] : 0;
   lastUserScrollAt = 0;
   const song = state.songs.find(s=>s.id===id);
-  // (2026-07-13) default Psalm autoscroll off; preserve state on switch; prev: forced
-  if(!wasInViewer && isPsalmSong(song)){
+  // (2026-07-13) restore per-song per-device autoscroll ON/OFF from DB; prev: session only
+  const savedAuto = getSongAutoscrollEnabled(song);
+  if(typeof savedAuto === 'boolean'){
+    if(savedAuto) startAutoscroll(song, false);
+    else stopAutoscroll();
+  } else if(!wasInViewer && isPsalmSong(song)){
     state.autoscroll = false;
     stopAutoscroll();
   } else if(state.autoscroll){
@@ -5644,10 +5908,13 @@ function renderMassPartCueCard(song, isPeek = false){
     if(!litHasChords) return '';
     const cleanTitle = cleanSongTitleForDisplay(song.title) || 'Liturgical Dialogue';
     // (2026-07-13) compact lit piano cue card markup; prev: spaced multi-line template
+    // (2026-07-13) restrict liturgical dialogue Edit button to johnpaulinso123@gmail.com; prev: all users
+    const canEditLit = !!(typeof firebaseUser !== 'undefined' && firebaseUser && firebaseUser.email && firebaseUser.email.toLowerCase().trim() === 'johnpaulinso123@gmail.com');
+    const editLitBtn = (!isPeek && canEditLit) ? `<button class="cue-toggle-btn" id="btn-edit-lit-dialogue" title="Edit Dialogue Page">${iconEdit()}<span>Edit</span></button>` : '';
     if(state.hideCueCard){
-      return `<div class="masspart-cue-card collapsed" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)} &bull; Priest Pitch Finder</span></div><div class="masspart-cue-actions">${!isPeek ? `<button class="cue-toggle-btn" id="btn-toggle-cue" title="Show Pitch Finder">${iconCueShow()}<span>Show Piano</span></button>` : ''}</div></div></div>`;
+      return `<div class="masspart-cue-card collapsed" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)} &bull; Priest Pitch Finder</span></div><div class="masspart-cue-actions">${editLitBtn}${!isPeek ? `<button class="cue-toggle-btn" id="btn-toggle-cue" title="Show Pitch Finder">${iconCueShow()}<span>Show Piano</span></button>` : ''}</div></div></div>`;
     }
-    return `<div class="masspart-cue-card" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)} &bull; Priest Pitch Finder</span></div><div class="masspart-cue-actions">${!isPeek ? `<button class="cue-toggle-btn" id="btn-toggle-cue" title="Hide Pitch Finder">${iconCueHide()}<span>Hide Piano</span></button>` : ''}</div></div>${renderCuePianoFinder()}</div>`;
+    return `<div class="masspart-cue-card" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)} &bull; Priest Pitch Finder</span></div><div class="masspart-cue-actions">${editLitBtn}${!isPeek ? `<button class="cue-toggle-btn" id="btn-toggle-cue" title="Hide Pitch Finder">${iconCueHide()}<span>Hide Piano</span></button>` : ''}</div></div>${renderCuePianoFinder()}</div>`;
   }
   const rawParts = song.massParts || [];
   if(!rawParts || rawParts.length === 0) return '';
@@ -6277,9 +6544,41 @@ function pptRotateIcon(){
   return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M1 8l3-3 3 3"/><path d="M4 5a6 6 0 0 1 6-3"/><path d="M23 16l-3 3-3-3"/><path d="M20 19a6 6 0 0 1-6 3"/></svg>`;
 }
 
-// (2026-07-13) separate mobile vs tablet zoom buckets saved to Firestore; prev: shared
+// (2026-07-13) 3-way mobile/tablet/desktop bucket for fonts, speed & autoscroll; prev: 2-way
 function getViewerDeviceBucket(){
-  return (typeof window !== 'undefined' && window.innerWidth >= 768) ? 'tablet' : 'mobile';
+  if(typeof window === 'undefined') return 'mobile';
+  const finePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+  if(finePointer) return 'desktop';
+  return (Math.min(window.innerWidth, window.innerHeight) >= 600 || window.innerWidth >= 768) ? 'tablet' : 'mobile';
+}
+// (2026-07-13) per-song per-device scroll speed & autoscroll ON/OFF helpers; prev: shared
+function getSongScrollSpeed(song){
+  if(!song) return 30;
+  const bucket = getViewerDeviceBucket();
+  const map = song.viewerScrollSpeeds && typeof song.viewerScrollSpeeds === 'object' ? song.viewerScrollSpeeds : null;
+  if(map){
+    if(typeof map[bucket] === 'number' && map[bucket] >= 1 && map[bucket] <= 100) return map[bucket];
+    if(bucket === 'desktop' && typeof map.tablet === 'number' && map.tablet >= 1 && map.tablet <= 100) return map.tablet;
+  }
+  const fallback = Number(song.viewerScrollSpeed);
+  return (!isNaN(fallback) && fallback >= 1 && fallback <= 100) ? fallback : 30;
+}
+function getSongAutoscrollEnabled(song){
+  if(!song) return null;
+  const bucket = getViewerDeviceBucket();
+  const map = song.viewerAutoscrollByDevice && typeof song.viewerAutoscrollByDevice === 'object' ? song.viewerAutoscrollByDevice : null;
+  if(map && typeof map[bucket] === 'boolean') return map[bucket];
+  return null;
+}
+function setSongAutoscrollEnabled(song, enabled){
+  if(!song) return;
+  const bucket = getViewerDeviceBucket();
+  if(!song.viewerAutoscrollByDevice || typeof song.viewerAutoscrollByDevice !== 'object') song.viewerAutoscrollByDevice = {};
+  song.viewerAutoscrollByDevice[bucket] = !!enabled;
+  const idx = state.songs.findIndex(s => s.id === song.id);
+  if(idx >= 0) state.songs[idx] = song;
+  try{ LocalAdapter.set('song:' + song.id, JSON.stringify(song)); }catch(e){}
+  Store.saveSong(song).catch(()=>{});
 }
 // (2026-07-13) PPT device bucket mobile/tablet/desktop; prev: mobile/tablet only
 function getPptDeviceBucket(){
@@ -7118,6 +7417,10 @@ function getActiveViewerFontSize(song){
   const map = song.viewerFontSizes && typeof song.viewerFontSizes === 'object' ? song.viewerFontSizes : null;
   const exact = map && map[bucket + '_' + mode];
   if(typeof exact === 'number' && exact >= 10 && exact <= 48) return exact;
+  if(bucket === 'desktop'){
+    const tabletFallback = map && map['tablet_' + mode];
+    if(typeof tabletFallback === 'number' && tabletFallback >= 10 && tabletFallback <= 48) return tabletFallback;
+  }
   if(mode === 'lyrics'){
     const fallbackChords = map && map[bucket + '_chords'];
     if(typeof fallbackChords === 'number' && fallbackChords >= 10 && fallbackChords <= 48) return fallbackChords;
@@ -7166,7 +7469,7 @@ function renderViewer(){
   const prevSidebarScroll = existingSidebarList ? existingSidebarList.scrollTop : 0;
   // (2026-07-13) separate saved font size for lyrics vs chords; prev: shared
   const fontSize = getActiveViewerFontSize(song);
-  const scrollSpeed = song.viewerScrollSpeed || 30;
+  const scrollSpeed = getSongScrollSpeed(song);
   // (2026-07-13) pause autoscroll when ppt or modal open; prev: modal only
   const isOverlayOpen = !!(state.viewerDisplayMode === 'ppt' || state.modal || document.getElementById('modal-bg') || document.querySelector('.modal-backdrop, .modal, .sidebar-backdrop'));
   // (2026-07-13) match play/pause icon to state.autoscroll during top wait; prev: hid pause
@@ -7416,6 +7719,11 @@ function renderViewer(){
     Store.saveSong(s).catch(()=>{});
     renderViewer();
   };
+  // (2026-07-13) wire direct Edit button on liturgical dialogue pages; prev: none
+  const editLitBtnEl = document.getElementById('btn-edit-lit-dialogue');
+  if(editLitBtnEl){
+    editLitBtnEl.onclick = (e)=>{ e.stopPropagation(); openEditor(song.id, 'viewer'); };
+  }
   document.querySelectorAll('#btn-toggle-cue, .cue-toggle-btn').forEach(btn=>{
     if(btn.id === 'btn-toggle-cue' || btn.title?.includes('Liturgical Cues')){
       btn.onclick = handleToggleCue;
@@ -7723,11 +8031,13 @@ function renderViewer(){
       if(state.autoscroll){
         stopAutoscroll();
         playBtn.innerHTML = iconPlay();
+        setSongAutoscrollEnabled(song, false);
       } else {
-        // (2026-07-13) single-tap play starts immediately even at top; prev: 2s wait
+        // (2026-07-13) single-tap play starts immediately & saves per-device; prev: unsaved
         if(chartWrap && chartWrap.scrollTop <= 5) autoscrollFloatPos = 0;
         startAutoscroll(song, true);
         playBtn.innerHTML = iconPause();
+        setSongAutoscrollEnabled(song, true);
       }
     };
   }
@@ -8326,7 +8636,7 @@ function startAutoscroll(song, immediate){
       if(autoscrollLastTs != null){
         const dt = Math.min((ts - autoscrollLastTs) / 1000, 0.05);
         const activeSong = currentSong() || song;
-        const speed = (activeSong && activeSong.viewerScrollSpeed) ? activeSong.viewerScrollSpeed : 30;
+        const speed = getSongScrollSpeed(activeSong);
         const now = performance.now();
         if(now < autoscrollTopDelayUntil){
           autoscrollFloatPos = chart.scrollTop;
@@ -8393,6 +8703,10 @@ let songSpeedDebounceTimer = null;
 function setSongScrollSpeed(song, newSpeed, flush = false){
   if(!song) return;
   const clamped = Math.max(1, Math.min(100, Math.round(newSpeed)));
+  // (2026-07-13) store scroll speed per device bucket in Firestore; prev: shared single value
+  const bucket = getViewerDeviceBucket();
+  if(!song.viewerScrollSpeeds || typeof song.viewerScrollSpeeds !== 'object') song.viewerScrollSpeeds = {};
+  song.viewerScrollSpeeds[bucket] = clamped;
   song.viewerScrollSpeed = clamped;
   const idx = state.songs.findIndex(s=>s.id===song.id);
   if(idx >= 0) state.songs[idx] = song;
@@ -8425,16 +8739,16 @@ function wireSpeedSquare(el, song, direction){
     if(e.cancelable) e.preventDefault();
     el.classList.add('is-pressed');
     showSpeedSliderTemporarily(0);
-    setSongScrollSpeed(song, (song.viewerScrollSpeed||30) + direction * 3);
+    setSongScrollSpeed(song, getSongScrollSpeed(song) + direction * 3);
     clearInterval(intervalId);
     intervalId = setInterval(()=>{
-      setSongScrollSpeed(song, (song.viewerScrollSpeed||30) + direction * 2);
+      setSongScrollSpeed(song, getSongScrollSpeed(song) + direction * 2);
     }, 120);
   };
   const endHold = ()=>{
     if(el.classList.contains('is-pressed')){
       showSpeedSliderTemporarily(2000);
-      setSongScrollSpeed(song, song.viewerScrollSpeed||30, true);
+      setSongScrollSpeed(song, getSongScrollSpeed(song), true);
     }
     el.classList.remove('is-pressed');
     clearInterval(intervalId);
@@ -8598,7 +8912,19 @@ function closeEditorOverlay(afterClose){
 }
 
 // (2026-07-13) preserve editor origin view for return; prev: forced viewer
+// (2026-07-13) guard liturgical dialogue edits to johnpaulinso123@gmail.com; prev: open to all
+function canEditLiturgicalDialogues(){
+  const em = (typeof firebaseUser !== 'undefined' && firebaseUser && firebaseUser.email) ? firebaseUser.email.toLowerCase().trim() : '';
+  return em === 'johnpaulinso123@gmail.com';
+}
 function openEditor(id, cameFrom){
+  if(id){
+    const _chkSong = state.songs.find(s => s.id === id);
+    if(_chkSong && isUndeletableDialogue(_chkSong) && !canEditLiturgicalDialogues()){
+      showToast('Liturgical dialogues can only be edited by the admin account');
+      return;
+    }
+  }
   // (2026-07-13) record current list scroll before opening editor; prev: unrecorded
   const lw = document.getElementById('list-wrap');
   if(lw) state.lastListScroll = lw.scrollTop;
@@ -9206,8 +9532,9 @@ function renderEditor(){
       // (2026-07-13) preserve introMelodyCollapsed & hideCueCard; prev: intro only
       introMelodyCollapsed: !!d.introMelodyCollapsed,
       hideCueCard: !!d.hideCueCard,
-      // (2026-07-13) clean title & enforce uppercase; prev: raw titleVal
-      title: cleanSongTitleForDisplay(titleVal).toUpperCase(),
+      // (2026-07-13) mark userEdited so liturgical dialogue edits persist in DB; prev: none
+      userEdited: true,
+      title: d.isLiturgical ? titleVal : cleanSongTitleForDisplay(titleVal).toUpperCase(),
       // (2026-07-13) read artist value directly from typeable dropdown; prev: complex
       artist: (function(){
         const raw = (document.getElementById('f-artist')?.value || '').trim();
@@ -10181,7 +10508,7 @@ function sidebarHtml(){
         <div class="side-section-label">BROWSE BY MASS PART</div>
         ${massPartItems}
         <div class="side-item side-add" id="side-add-masspart"><span>+ New Mass Part</span></div>
-        <div class="side-item side-add" id="side-import-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconImport()}</span><span style="flex:1;text-align:left;">Import .gsma / .gsm</span><input type="file" id="gsma-file-input" accept=".gsma,.gsm,.txt" style="display:none;"/></div>
+        <div class="side-item side-add" id="side-import-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconImport()}</span><span style="flex:1;text-align:left;">Import .gsma / .gsm</span><input type="file" id="gsma-file-input" style="display:none;"/></div>
         <div class="side-item side-add" id="side-export-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconExport()}</span><span style="flex:1;text-align:left;">Export .gsma</span></div>
         <!-- (2026-07-13) move trash bin below export in sidebar; prev: above folders -->
         <div class="side-item ${state.modal&&state.modal.type==='trash-bin'?'selected':''}" id="side-goto-trash" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;color:var(--text-dim);">${iconTrash()}</span><span style="flex:1;text-align:left;">Trash Bin</span><span class="side-count" id="side-trash-count">${(state.trash||[]).length}</span></div>
@@ -10323,6 +10650,7 @@ function wireSidebar(){
   });
   document.getElementById('side-add-folder').onclick = ()=>{ closeSidebar(()=>{ state.modal={type:'categories'}; renderListView(); }); };
   document.getElementById('side-add-masspart').onclick = ()=>{ closeSidebar(()=>{ state.modal={type:'massparts'}; renderListView(); }); };
+  // (2026-07-13) shared .gsma/.gsm import runner for picker & Android Open-With; prev: inline
   const importBtn = document.getElementById('side-import-gsma');
   const fileInput = document.getElementById('gsma-file-input');
   if(importBtn && fileInput){
@@ -10330,103 +10658,13 @@ function wireSidebar(){
     fileInput.onchange = async (e)=>{
       const file = e.target.files[0];
       if(!file) return;
-      fileInput.value = ''; // allow re-selecting the same file later
+      fileInput.value = '';
       const reader = new FileReader();
       reader.onload = async (ev)=>{
-        const text = ev.target.result;
-        let parsed;
-        try{ parsed = parseGSMA(text); }
-        catch(err){ showToast('Could not read file — invalid .gsma'); return; }
-        const { folderName, songs: parsedSongs } = parsed;
-        if(!parsedSongs || parsedSongs.length===0){
-          showToast('No songs found in file.');
-          return;
-        }
-        // (2026-07-13) import songs with mass parts, folders & setlists; prev: folder
-        closeSidebar(async ()=>{
-          showToast(`Importing ${parsedSongs.length} song(s)…`);
-          let addedCount = 0;
-          let updatedCount = 0;
-          let categoriesChanged = false;
-          let setlistsChanged = false;
-
-          for(const draft of parsedSongs){
-            for(const cat of (draft.categories || [])){
-              if(cat && !state.categories.includes(cat)){
-                state.categories.push(cat);
-                categoriesChanged = true;
-              }
-            }
-
-            let existing = (draft.importedGuid && state.songs.find(s=>s.importedGuid===draft.importedGuid)) ||
-                           state.songs.find(s=>s.title.toLowerCase().trim() === draft.title.toLowerCase().trim());
-            let targetSong = existing;
-
-            if(existing){
-              let modified = false;
-              for(const mp of (draft.massParts || [])){
-                if(!existing.massParts.includes(mp)){ existing.massParts.push(mp); modified = true; }
-              }
-              for(const cat of (draft.categories || [])){
-                if(!existing.categories.includes(cat)){ existing.categories.push(cat); modified = true; }
-              }
-              if(autoAssignFoldersByTitle(existing, state.categories)) modified = true;
-              if(modified){
-                existing.dateModified = Date.now();
-                LocalAdapter.save('song:'+existing.id, existing);
-                await Store.saveSong(existing);
-                updatedCount++;
-              }
-            } else {
-              targetSong = { id: uid(), dateAdded: Date.now(), ...draft };
-              autoAssignFoldersByTitle(targetSong, state.categories);
-              await Store.saveSong(targetSong);
-              state.songs.push(targetSong);
-              addedCount++;
-            }
-
-            if(targetSong && Array.isArray(draft.importedSetlists) && draft.importedSetlists.length > 0){
-              for(const slName of draft.importedSetlists){
-                if(!slName) continue;
-                let sl = state.setlists.find(s => s.name.toLowerCase() === slName.toLowerCase());
-                if(!sl){
-                  sl = {
-                    id: uid(),
-                    name: slName,
-                    isTemplate: false,
-                    date: null,
-                    basedOnTemplateId: null,
-                    items: [],
-                    enabledInChips: true,
-                    dateCreated: Date.now(),
-                    dateModified: Date.now()
-                  };
-                  state.setlists.push(sl);
-                  setlistsChanged = true;
-                }
-                if(!Array.isArray(sl.items)) sl.items = [];
-                if(!sl.items.some(it => it.type === 'song' && it.songId === targetSong.id)){
-                  sl.items.push({ id: newSetlistItemId(), type: 'song', songId: targetSong.id });
-                  sl.dateModified = Date.now();
-                  setlistsChanged = true;
-                }
-              }
-            }
+        closeSidebar(()=>{
+          if(typeof window.importGsmaText === 'function'){
+            window.importGsmaText(ev.target.result, file.name);
           }
-
-          if(categoriesChanged){
-            await Store.saveCategories(state.categories);
-          }
-          if(setlistsChanged){
-            for(const sl of state.setlists){
-              LocalAdapter.save('setlist:' + sl.id, sl);
-              await Store.saveSetlist(sl);
-            }
-          }
-
-          const summary = `Imported ${addedCount} new song(s)${updatedCount>0?`, updated ${updatedCount}`:''}`;
-          showToast(summary);
-          renderListView();
         });
       };
       reader.onerror = ()=> showToast('Could not read file.');
@@ -10544,7 +10782,7 @@ function modalHtml(){
               <h3 style="margin:0;font-size:16px;font-weight:800;display:flex;align-items:center;gap:6px;">
                 <span style="color:var(--accent);">&#10022;</span> Edit Liturgical Cue
               </h3>
-              <div style="font-size:11px;color:var(--text-dim);margin-top:2px;">Updates across all songs &amp; syncs to Firestore</div>
+              <div style="font-size:11px;color:var(--text-dim);margin-top:2px;">Updates across all songs &amp; syncs to cloud</div>
             </div>
             <button class="icon-btn modal-close" id="modal-x" style="width:32px;height:32px;">${iconClose()}</button>
           </div>
@@ -11059,9 +11297,9 @@ function modalHtml(){
             </div>
           </div>
           <div class="field" style="margin-bottom:16px;">
-            <label style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--text-dim);text-transform:uppercase;margin-bottom:6px;display:block;">Autoscroll Speed (<span id="adj-speed-val">${song.viewerScrollSpeed||30}</span>)</label>
+            <label style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--text-dim);text-transform:uppercase;margin-bottom:6px;display:block;">Autoscroll Speed (<span id="adj-speed-val">${getSongScrollSpeed(song)}</span>)</label>
             <div style="display:flex;align-items:center;gap:10px;">
-              <input type="range" id="adj-speed-slider" min="1" max="100" value="${song.viewerScrollSpeed||30}" style="flex:1;accent-color:var(--accent);">
+              <input type="range" id="adj-speed-slider" min="1" max="100" value="${getSongScrollSpeed(song)}" style="flex:1;accent-color:var(--accent);">
             </div>
           </div>
           <div style="margin-top:8px;">
@@ -12224,8 +12462,7 @@ function wireModal(){
         ? (activeSl.items || []).filter(it=>it.type==='song'&&it.songId).map(it=>state.songs.find(s=>s.id===it.songId)).filter(Boolean)
         : state.songs.filter(s=>(s.categories||[]).includes(scope));
       const text = generateGSMA(songs, scope);
-      downloadGSMA(`${scope}.gsma`, text);
-      showToast(`Exported ${songs.length} song(s) to "${scope}.gsma"`);
+      downloadGSMA(`${scope}.gsma`, text, `Exported ${songs.length} song(s)`);
       state.modal = null;
       render();
     };
@@ -12234,8 +12471,7 @@ function wireModal(){
   if(expAllBtn){
     expAllBtn.onclick = ()=>{
       const text = generateGSMA(state.songs, 'All Songs');
-      downloadGSMA('Choir Book Pro - All Songs.gsma', text);
-      showToast(`Exported all ${state.songs.length} song(s)`);
+      downloadGSMA('Choir Book Pro - All Songs.gsma', text, `Exported all ${state.songs.length} song(s)`);
       state.modal = null;
       render();
     };
@@ -13140,6 +13376,123 @@ function subscribeRealtimeSync(){
     }
     return false;
   }
+  // (2026-07-13) global .gsma/.gsm importer & Android Open-With handler; prev: sidebar only
+  window.importGsmaText = async function importGsmaText(text, sourceName){
+    let parsed;
+    try{ parsed = parseGSMA(String(text || '')); }
+    catch(err){ showToast('Could not read file — invalid .gsma / .gsm'); return; }
+    const { songs: parsedSongs } = parsed;
+    if(!parsedSongs || parsedSongs.length === 0){
+      showToast('No songs found in ' + (sourceName || 'file') + '.');
+      return;
+    }
+    showToast(`Importing ${parsedSongs.length} song(s) from "${sourceName || 'file'}"…`);
+    let addedCount = 0;
+    let updatedCount = 0;
+    let categoriesChanged = false;
+    let setlistsChanged = false;
+
+    for(const draft of parsedSongs){
+      for(const cat of (draft.categories || [])){
+        if(cat && !state.categories.includes(cat)){
+          state.categories.push(cat);
+          categoriesChanged = true;
+        }
+      }
+      let existing = (draft.importedGuid && state.songs.find(s=>s.importedGuid===draft.importedGuid)) ||
+                     state.songs.find(s=>s.title.toLowerCase().trim() === draft.title.toLowerCase().trim());
+      let targetSong = existing;
+
+      if(existing){
+        let modified = false;
+        for(const mp of (draft.massParts || [])){
+          if(!existing.massParts.includes(mp)){ existing.massParts.push(mp); modified = true; }
+        }
+        for(const cat of (draft.categories || [])){
+          if(!existing.categories.includes(cat)){ existing.categories.push(cat); modified = true; }
+        }
+        // (2026-07-13) merge imported flag, speed & details on existing song; prev: folders only
+        if(draft._hasCbpMeta){
+          const mergeKeys = ['flag','artist','key','capo','tempo','timeSig','style','instrument','favorite','transposeOffset','viewerScrollSpeed','viewerScrollSpeeds','viewerAutoscrollByDevice','scrollDelay','viewerFontSize','viewerFontSizes','introMelody','introMelodyCollapsed','hideCueCard','pptZooms','pptLinesPerSlide','pptLinesByDevice','pptSlideIndex','psalmLyrics','psalmSlots'];
+          for(const k of mergeKeys){
+            if(draft[k] !== undefined && JSON.stringify(existing[k]) !== JSON.stringify(draft[k])){
+              existing[k] = draft[k];
+              modified = true;
+            }
+          }
+        } else {
+          if(draft.flag !== undefined && existing.flag !== draft.flag){ existing.flag = draft.flag; modified = true; }
+          if(draft.viewerScrollSpeed && draft.viewerScrollSpeed !== 30 && existing.viewerScrollSpeed !== draft.viewerScrollSpeed){ existing.viewerScrollSpeed = draft.viewerScrollSpeed; modified = true; }
+        }
+        if(autoAssignFoldersByTitle(existing, state.categories)) modified = true;
+        if(modified){
+          existing.dateModified = Date.now();
+          LocalAdapter.save('song:'+existing.id, existing);
+          await Store.saveSong(existing);
+          updatedCount++;
+        }
+      } else {
+        const cleanDraft = { ...draft };
+        delete cleanDraft._hasCbpMeta;
+        targetSong = { id: uid(), dateAdded: Date.now(), ...cleanDraft };
+        autoAssignFoldersByTitle(targetSong, state.categories);
+        await Store.saveSong(targetSong);
+        state.songs.push(targetSong);
+        addedCount++;
+      }
+
+      if(targetSong && Array.isArray(draft.importedSetlists) && draft.importedSetlists.length > 0){
+        for(const slName of draft.importedSetlists){
+          if(!slName) continue;
+          let sl = state.setlists.find(s => s.name.toLowerCase() === slName.toLowerCase());
+          if(!sl){
+            sl = {
+              id: uid(), name: slName, isTemplate: false, date: null, basedOnTemplateId: null,
+              items: [], enabledInChips: true, dateCreated: Date.now(), dateModified: Date.now()
+            };
+            state.setlists.push(sl);
+            setlistsChanged = true;
+          }
+          if(!Array.isArray(sl.items)) sl.items = [];
+          if(!sl.items.some(it => it.type === 'song' && it.songId === targetSong.id)){
+            sl.items.push({ id: newSetlistItemId(), type: 'song', songId: targetSong.id });
+            sl.dateModified = Date.now();
+            setlistsChanged = true;
+          }
+        }
+      }
+    }
+
+    if(categoriesChanged) await Store.saveCategories(state.categories);
+    if(setlistsChanged){
+      for(const sl of state.setlists){
+        LocalAdapter.save('setlist:' + sl.id, sl);
+        await Store.saveSetlist(sl);
+      }
+    }
+
+    const summary = `Imported ${addedCount} new song(s)${updatedCount>0?`, updated ${updatedCount}`:''}${sourceName ? ` from "${sourceName}"` : ''}`;
+    showToast(summary, { duration: 4200 });
+    render();
+  };
+
+  window.handleIncomingGsmaImport = async function handleIncomingGsmaImport(){
+    try{
+      const cap = typeof window !== 'undefined' ? window.Capacitor : null;
+      if(!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return;
+      const gPlugin = (cap.Plugins && cap.Plugins.GoogleOneTap)
+        || (typeof cap.registerPlugin === 'function' ? cap.registerPlugin('GoogleOneTap') : null);
+      if(!gPlugin || typeof gPlugin.consumePendingImportFile !== 'function') return;
+      const res = await gPlugin.consumePendingImportFile();
+      if(res && res.hasFile && res.content){
+        await window.importGsmaText(res.content, res.filename || 'imported.gsma');
+      }
+    }catch(err){
+      console.error('Incoming GSMA import check failed:', err);
+    }
+  };
+  setTimeout(()=>{ if(typeof window.handleIncomingGsmaImport === 'function') window.handleIncomingGsmaImport(); }, 1600);
+
   window.handleUniversalBack = handleUniversalBack;
   window.addEventListener('popstate', ()=>{ handleUniversalBack(); });
 

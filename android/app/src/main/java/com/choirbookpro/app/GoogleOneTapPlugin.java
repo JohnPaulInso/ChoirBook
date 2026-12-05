@@ -207,12 +207,29 @@ public class GoogleOneTapPlugin extends Plugin {
             Notification.Builder builder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 ? new Notification.Builder(ctx, channelId)
                 : new Notification.Builder(ctx);
-            builder.setContentTitle("Downloaded: " + filename)
-                .setContentText("Saved in " + displayDir + " — Tap to open")
+            // (2026-07-13) show full export directory path in push notification; prev: short text
+            String fullMsg = "Saved to " + displayDir + "/" + filename + " — Tap to open";
+            builder.setContentTitle("Export Saved: " + filename)
+                .setContentText("Saved in " + displayDir)
+                .setStyle(new Notification.BigTextStyle().bigText(fullMsg))
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setAutoCancel(true)
                 .setContentIntent(pi);
             nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), builder.build());
         } catch (Exception ignored) {}
+    }
+
+    // (2026-07-13) expose pending Open-With .gsma/.gsm file to WebView; prev: none
+    @PluginMethod
+    public void consumePendingImportFile(PluginCall call) {
+        JSObject ret = new JSObject();
+        String fname = MainActivity.pendingImportFilename;
+        String content = MainActivity.pendingImportContent;
+        MainActivity.pendingImportFilename = null;
+        MainActivity.pendingImportContent = null;
+        ret.put("hasFile", content != null && !content.isEmpty());
+        ret.put("filename", fname != null ? fname : "");
+        ret.put("content", content != null ? content : "");
+        call.resolve(ret);
     }
 }

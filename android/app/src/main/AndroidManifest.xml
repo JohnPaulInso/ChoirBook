@@ -38,6 +38,32 @@
                 <data android:scheme="com.googleusercontent.apps.303741150656-5ptj9tt99ff0lroco66brhmrt51a2eeh" />
             </intent-filter>
 
+            <!-- (2026-07-13) allow opening .gsma and .gsm files with Choir Book Pro; prev: none -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.gsma" />
+                <data android:pathPattern=".*\\..*\\.gsma" />
+                <data android:pathPattern=".*\\..*\\..*\\.gsma" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.gsma" />
+                <data android:pathPattern=".*\\.gsm" />
+                <data android:pathPattern=".*\\..*\\.gsm" />
+                <data android:pathPattern=".*\\..*\\..*\\.gsm" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.gsm" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+
         </activity>
 
         <provider
