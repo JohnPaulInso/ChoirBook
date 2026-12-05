@@ -4,7 +4,7 @@
   "description": "",
   "main": "js/app.js",
   "scripts": {
-    "build": "powershell -Command \"Remove-Item -Recurse -Force www -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path www -Force; Copy-Item index.html,manifest.json,sw.js,*.gsma www/; Copy-Item -Recurse js,css,icons,audio www/\"",
+    "build": "powershell -Command \"Remove-Item -Recurse -Force www -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path www,www/icons -Force | Out-Null; Copy-Item index.html,manifest.json,sw.js,*.gsma www/; Copy-Item -Recurse js,css,audio www/; Copy-Item icons/icon-192.png,icons/icon-512.png www/icons/\"",
     "sync": "npm run build && npx cap sync",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
