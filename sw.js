@@ -1,6 +1,6 @@
 // (2026-07-13) bump sw shell cache to v49; prev: v48
-// (2026-07-13) bump cache to v148 for slow 1.5s spinner & refined toast; prev: v147
-const CACHE_NAME = 'songbook-shell-v148';
+// (2026-07-13) bump cache to v149 for NEWER LOGO icons; prev: v148
+const CACHE_NAME = 'songbook-shell-v149';
 const SHELL_FILES = [
   './index.html',
   './css/style.css',
