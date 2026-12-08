@@ -4382,13 +4382,13 @@ function buildSongListRowsHtml(catOverride){
       const itemsHtml = grouped.get(letter).map(a => {
         const folderStr = Array.from(a.folders).join(', ');
         const sub = a.count + (a.count === 1 ? ' song' : ' songs') + (folderStr ? '  &middot;  ' + escapeHtml(folderStr) : '');
-        return `<div class="song-row artist-pick-row" data-pick-artist="${escapeHtml(a.name)}" style="cursor:pointer;">
-          <div style="width:28px;height:28px;border-radius:50%;background:var(--accent-dim);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex-shrink:0;margin-right:10px;">${escapeHtml((a.name[0]||'?').toUpperCase())}</div>
-          <div class="song-main">
+        return `<div class="artist-pick-row" data-pick-artist="${escapeHtml(a.name)}" style="display:flex;align-items:center;gap:11px;padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .12s;">
+          <div style="width:30px;height:30px;border-radius:50%;background:var(--accent-dim);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12.5px;flex-shrink:0;">${escapeHtml((a.name[0]||'?').toUpperCase())}</div>
+          <div class="song-main" style="flex:1;min-width:0;">
             <div class="song-title" style="font-weight:800;">${escapeHtml(a.name.toUpperCase())}</div>
             <div class="song-sub">${sub}</div>
           </div>
-          <span style="color:var(--text-dim);font-size:16px;padding-left:8px;opacity:0.7;">&rsaquo;</span>
+          <span class="artist-pick-chevron" style="color:var(--text-dim);font-size:18px;padding-left:8px;opacity:0.7;flex-shrink:0;">&rsaquo;</span>
         </div>`;
       }).join('');
       return `<div class="song-section-group"><div class="letter-divider"><span class="letter-divider-title">${escapeHtml(letter)}</span></div>${itemsHtml}</div>`;
@@ -4476,6 +4476,16 @@ function buildSongListRowsHtml(catOverride){
 
 // (2026-07-13) wire favorited-only divider toggle & empty state reset; prev: toggle only
 function wireListWrapRows(){
+  // (2026-07-13) wire artist picker rows inside wireListWrapRows; prev: clobbered by song-row
+  document.querySelectorAll('[data-pick-artist]').forEach(el => {
+    el.onclick = (e)=>{
+      e.stopPropagation();
+      state.filterArtist = el.dataset.pickArtist;
+      state.lastListScroll = 0;
+      state._listEnterAnim = 'left';
+      renderListView();
+    };
+  });
   // (2026-07-13) wire edit cue pill click in song list divider; prev: none
   const btnEditCuePill = document.getElementById('btn-edit-cue-pill');
   if(btnEditCuePill){
@@ -4676,7 +4686,7 @@ function renderListView(animateChipScroll){
       <div class="list-slider-track" id="list-slider-track">
         <!-- (2026-07-13) render folder & flag peeks; prev: folder peek only -->
         ${peekPrevHtml}
-        <div class="list-wrap ${state.listEditMode?'in-edit-mode':''}" id="list-wrap">${rows}</div>
+        <div class="list-wrap ${state.listEditMode?'in-edit-mode':''} ${state._listEnterAnim==='left'?'anim-slide-in-left':(state._listEnterAnim==='right'?'anim-slide-in-right':'')}" id="list-wrap">${rows}</div>
         ${peekNextHtml}
       </div>
     </div>
@@ -4725,6 +4735,7 @@ function renderListView(animateChipScroll){
     app.classList.remove('has-docked-sidebar', 'sidebar-collapsed');
   }
 
+  state._listEnterAnim = null;
   // (2026-07-13) restore scroll position & record live scroll offsets; prev: single check
   const initialLw = document.getElementById('list-wrap');
   if(initialLw){
@@ -5348,7 +5359,7 @@ function renderListView(animateChipScroll){
   if(backChip) backChip.onclick = ()=>{ state.filterFlag = null; state.filterMassPart = null; state.filterArtist = null; state.filterCat = 'All'; applyFolderTheme('All'); renderListView(); };
   // (2026-07-13) wire artist row click & back-to-artists chip; prev: none
   const backArtistsChip = document.querySelector('[data-back-to-artists]');
-  if(backArtistsChip) backArtistsChip.onclick = ()=>{ state.filterArtist = null; state.filterCat = 'Artists'; renderListView(); };
+  if(backArtistsChip) backArtistsChip.onclick = ()=>{ state.filterArtist = null; state.filterCat = 'Artists'; state._listEnterAnim = 'right'; renderListView(); };
   document.querySelectorAll('[data-pick-artist]').forEach(el => {
     el.onclick = ()=>{
       state.filterArtist = el.dataset.pickArtist;

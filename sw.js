@@ -1,6 +1,6 @@
 // (2026-07-13) bump sw shell cache to v49; prev: v48
-// (2026-07-13) bump cache to v158 for Personal Songs Artists browser; prev: v157
-const CACHE_NAME = 'songbook-shell-v158';
+// (2026-07-13) bump cache to v160 for artist hover & slide animation; prev: v159
+const CACHE_NAME = 'songbook-shell-v160';
 const SHELL_FILES = [
   './index.html',
   './css/style.css',
