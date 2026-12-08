@@ -1113,6 +1113,27 @@ const Store = {
     try{ return JSON.parse(r.value); }catch(e){ return []; }
   },
   async saveCategories(cats){ await adapter.set('meta:categories', JSON.stringify(cats)); },
+  // (2026-07-13) cloud storage for Personal/Non-Mass folders & artists; prev: none
+  async getPersonalCategories(){
+    const r = await adapter.get('meta:personalCategories');
+    if(!r){
+      const loc = await LocalAdapter.get('meta:personalCategories');
+      if(!loc) return null;
+      try{ return JSON.parse(loc.value); }catch(e){ return null; }
+    }
+    try{ return JSON.parse(r.value); }catch(e){ return null; }
+  },
+  async savePersonalCategories(cats){ await adapter.set('meta:personalCategories', JSON.stringify(cats || [])); },
+  async getPersonalArtists(){
+    const r = await adapter.get('meta:personalArtists');
+    if(!r){
+      const loc = await LocalAdapter.get('meta:personalArtists');
+      if(!loc) return [];
+      try{ return JSON.parse(loc.value) || []; }catch(e){ return []; }
+    }
+    try{ return JSON.parse(r.value) || []; }catch(e){ return []; }
+  },
+  async savePersonalArtists(list){ await adapter.set('meta:personalArtists', JSON.stringify(list || [])); },
   // (2026-07-13) fallback to LocalAdapter for massparts cache; prev: none
   async getMassParts(){
     const r = await adapter.get('meta:massparts');
@@ -1936,12 +1957,17 @@ const state = {
   sortBy: 'massflow',
   // (2026-07-13) custom cues state synced with Firestore; prev: none
   customCues: {},
+  // (2026-07-13) separate Personal/Non-Mass library mode, folders & artists; prev: mass only
+  libraryMode: (function(){ try{ return localStorage.getItem('ui:libraryMode') === 'personal' ? 'personal' : 'mass'; }catch(e){ return 'mass'; } })(),
+  personalCategories: (function(){ try{ const r = localStorage.getItem('meta:personalCategories'); const a = r ? JSON.parse(r) : null; return (Array.isArray(a) && a.length) ? a : ['Pop', 'OPM', 'Acoustic']; }catch(e){ return ['Pop', 'OPM', 'Acoustic']; } })(),
+  savedPersonalArtists: (function(){ try{ const r = localStorage.getItem('meta:personalArtists'); const a = r ? JSON.parse(r) : null; return Array.isArray(a) ? a : []; }catch(e){ return []; } })(),
   filterCat: 'All',
   filterMassPart: null, // when set, list view is browsing by mass part instead of folder
   // (2026-07-13) add filterSetlistId for active setlist view; prev: none
   filterSetlistId: null,
-  // (2026-07-13) add filterFlag for flag browse mode; prev: none
+  // (2026-07-13) add filterFlag & filterArtist for browse modes; prev: flag only
   filterFlag: null,
+  filterArtist: null,
   // (2026-07-13) add favOnly filter state; prev: none
   favOnly: false,
   // (2026-07-13) preserve list-wrap scroll position across views; prev: none
@@ -2286,10 +2312,25 @@ async function loadAll(){
         if(dirty) render();
       }
       setLastSyncAt(Date.now());
+      // (2026-07-13) run bundled GSMA sync even on fast incremental load; prev: skipped
+      syncBundledGSMA();
       return;
     }
     // (2026-07-13) extend cloud data fetch timeout to 8000ms; prev: 2500ms timeout
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000));
+    // (2026-07-13) hydrate personal folders & artists from cloud; prev: mass only
+    Store.getPersonalCategories().then(pc => {
+      if(Array.isArray(pc) && pc.length > 0){
+        state.personalCategories = pc;
+        LocalAdapter.save('meta:personalCategories', pc);
+      }
+    }).catch(()=>{});
+    Store.getPersonalArtists().then(pa => {
+      if(Array.isArray(pa)){
+        state.savedPersonalArtists = pa;
+        LocalAdapter.save('meta:personalArtists', pa);
+      }
+    }).catch(()=>{});
     const dataFetch = Promise.all([
       Store.getAllSongs(),
       Store.getCategories(),
@@ -2542,11 +2583,39 @@ function hydrateInitialState(){
 }
 hydrateInitialState();
 
-// (2026-07-13) aggregate all account artists, composers, and known hymnals; prev: none
+// (2026-07-13) separate Personal song artists from Mass composers; prev: mixed
+// (2026-07-13) gate Personal Songs strictly to master accounts; prev: all users
+function canAccessPersonalLibrary(){
+  const em = (typeof firebaseUser !== 'undefined' && firebaseUser && firebaseUser.email) ? firebaseUser.email.toLowerCase().trim() : '';
+  return em === 'johnpaulinso123@gmail.com' || em === 'johnpaulinso2317@gmail.com';
+}
+function isPersonalSong(s){ return !!(s && s.library === 'personal'); }
+function getAllKnownPersonalArtists(){
+  const set = new Set();
+  (state.savedPersonalArtists || []).forEach(a => { if(a && a.trim()) set.add(a.trim()); });
+  (state.songs || []).forEach(s => {
+    if(!isPersonalSong(s)) return;
+    const a = (s.artist || '').trim();
+    if(a) set.add(a);
+  });
+  return Array.from(set).sort((a,b)=>a.localeCompare(b));
+}
+async function registerPersonalArtist(artist){
+  if(!artist || !artist.trim()) return;
+  const clean = artist.trim();
+  if(!Array.isArray(state.savedPersonalArtists)) state.savedPersonalArtists = [];
+  if(!state.savedPersonalArtists.some(a => a.toLowerCase() === clean.toLowerCase())){
+    state.savedPersonalArtists.push(clean);
+    state.savedPersonalArtists.sort((a,b)=>a.localeCompare(b));
+    LocalAdapter.save('meta:personalArtists', state.savedPersonalArtists);
+    Store.savePersonalArtists(state.savedPersonalArtists).catch(()=>{});
+  }
+}
 function getAllKnownArtists(){
   const set = new Set();
   (state.savedArtists || []).forEach(a => { if(a && a.trim()) set.add(a.trim()); });
   (state.songs || []).forEach(s => {
+    if(isPersonalSong(s)) return;
     const a = (s.artist || '').trim();
     if(a && !/misal\s*romano/i.test(a)) set.add(a);
   });
@@ -3461,6 +3530,7 @@ function parseGSMA(text, overrideFolder){
     if(resolvedFlag !== undefined) parsedSong.flag = resolvedFlag;
     if(cbpMeta){
       parsedSong._hasCbpMeta = true;
+      if(cbpMeta.library === 'personal') parsedSong.library = 'personal';
       if(cbpMeta.viewerFontSizes && typeof cbpMeta.viewerFontSizes === 'object') parsedSong.viewerFontSizes = cbpMeta.viewerFontSizes;
       if(cbpMeta.viewerScrollSpeeds && typeof cbpMeta.viewerScrollSpeeds === 'object') parsedSong.viewerScrollSpeeds = cbpMeta.viewerScrollSpeeds;
       if(cbpMeta.viewerAutoscrollByDevice && typeof cbpMeta.viewerAutoscrollByDevice === 'object') parsedSong.viewerAutoscrollByDevice = cbpMeta.viewerAutoscrollByDevice;
@@ -3518,6 +3588,7 @@ function generateGSMA(songs, defaultAuthor){
       scrollDelay: Number(s.scrollDelay) || 7,
       viewerFontSize: Number(s.viewerFontSize) || 15
     };
+    if(s.library === 'personal') metaPayload.library = 'personal';
     if(s.viewerFontSizes && typeof s.viewerFontSizes === 'object') metaPayload.viewerFontSizes = s.viewerFontSizes;
     if(s.viewerScrollSpeeds && typeof s.viewerScrollSpeeds === 'object') metaPayload.viewerScrollSpeeds = s.viewerScrollSpeeds;
     if(s.viewerAutoscrollByDevice && typeof s.viewerAutoscrollByDevice === 'object') metaPayload.viewerAutoscrollByDevice = s.viewerAutoscrollByDevice;
@@ -3586,9 +3657,11 @@ async function syncBundledGSMA(){
   if(bundledGsmaSynced) return;
   bundledGsmaSynced = true;
   const misaFolder = state.categories.find(c => /misa\s*de\s*gallo/i.test(c)) || 'Misa de Gallo Songs';
+  // (2026-07-13) auto-sync Personal Songs bundle for master accounts; prev: mass bundles only
   const bundles = [
-    { url: './MASS%20SONGS%20BOGO%20-%20JPI.gsma', folder: null },
-    { url: './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma', folder: misaFolder }
+    { url: './MASS%20SONGS%20BOGO%20-%20JPI.gsma', folder: null, isPersonal: false },
+    { url: './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma', folder: misaFolder, isPersonal: false },
+    { url: './PERSONAL%20SONGS%20-%20JPI.gsma', folder: null, isPersonal: true }
   ];
   let changed = false;
   for(const b of bundles){
@@ -3598,16 +3671,28 @@ async function syncBundledGSMA(){
       const text = await res.text();
       const { folderName, songs } = parseGSMA(text, b.folder);
       if(!songs.length) continue;
-      if(folderName && !state.categories.includes(folderName)){
+      if(!b.isPersonal && folderName && !state.categories.includes(folderName)){
         state.categories.push(folderName);
         await Store.saveCategories(state.categories);
         changed = true;
       }
+      let personalCatsDirty = false;
       const deletedArr = await Store.getDeletedSongKeys();
       const deletedSet = new Set(deletedArr.map(k => String(k).toLowerCase()));
       const baseTime = Date.now();
       for(let i=0; i<songs.length; i++){
         const incoming = songs[i];
+        if(b.isPersonal){
+          incoming.library = 'personal';
+          incoming.massParts = [];
+          (incoming.categories || []).forEach(c => {
+            if(c && !state.personalCategories.includes(c)){
+              state.personalCategories.push(c);
+              personalCatsDirty = true;
+            }
+          });
+          if(incoming.artist) registerPersonalArtist(incoming.artist);
+        }
         const incClean = cleanSongTitleForDisplay(incoming.title).toLowerCase();
         if(deletedSet.has(incClean) || (incoming.importedGuid && deletedSet.has(incoming.importedGuid.toLowerCase()))) {
           continue;
@@ -3619,6 +3704,7 @@ async function syncBundledGSMA(){
         if(existingIdx < 0){
           existingIdx = state.songs.findIndex(s => {
             if(!s || !s.title) return false;
+            if(!!b.isPersonal !== isPersonalSong(s)) return false;
             return s.title === incoming.title || cleanSongTitleForDisplay(s.title).toLowerCase() === incClean;
           });
         }
@@ -3640,10 +3726,16 @@ async function syncBundledGSMA(){
           }
         } else {
           const fresh = { ...incoming, id: uid(), dateAdded: baseTime - (songs.length - i) * 10 };
+          delete fresh._hasCbpMeta;
           state.songs.push(fresh);
           await Store.saveSong(fresh);
           changed = true;
         }
+      }
+      if(personalCatsDirty){
+        LocalAdapter.save('meta:personalCategories', state.personalCategories);
+        await Store.savePersonalCategories(state.personalCategories);
+        changed = true;
       }
     }catch(e){}
   }
@@ -3776,10 +3868,16 @@ function sortSongsArray(arr, massPart){
 // (2026-07-13) support folder swipe peek with category override; prev: current
 function getFilteredSongsForCurrentView(catOverride){
   syncLiturgicalDialogues(false);
-  let songs = state.songs.slice();
+  // (2026-07-13) isolate Personal/Non-Mass library & enforce master-only access; prev: open
+  if(state.libraryMode === 'personal' && !canAccessPersonalLibrary()) state.libraryMode = 'mass';
+  const inPersonal = state.libraryMode === 'personal' && canAccessPersonalLibrary();
+  let songs = state.songs.filter(s => inPersonal ? isPersonalSong(s) : !isPersonalSong(s));
   const effectiveCat = catOverride !== undefined ? catOverride : state.filterCat;
-  // (2026-07-13) support flag peek in getFilteredSongsForCurrentView; prev: none
-  if(typeof catOverride === 'string' && catOverride.startsWith('flag:')){
+  const hasSearchQuery = catOverride === undefined && !!(state.search && state.search.trim());
+  // (2026-07-13) search across all songs regardless of active folder; prev: folder only
+  if(hasSearchQuery){
+    // Skip folder/setlist/massPart/flag filter so search checks every song
+  } else if(typeof catOverride === 'string' && catOverride.startsWith('flag:')){
     const fKey = catOverride.slice(5);
     if(fKey === 'all'){
       songs = songs.filter(s => getSongFlag(s) !== null);
@@ -3811,13 +3909,20 @@ function getFilteredSongsForCurrentView(catOverride){
     }
   } else if(state.filterMassPart && catOverride === undefined){
     songs = songs.filter(s=>(s.massParts||[]).includes(state.filterMassPart));
+  } else if(inPersonal && state.filterArtist && catOverride === undefined){
+    const targetA = state.filterArtist.toLowerCase().trim();
+    songs = songs.filter(s => ((s.artist || '').trim().toLowerCase() || 'unknown artist') === targetA);
   } else if(effectiveCat==='Favorites'){
     songs = songs.filter(s=>s.favorite);
   } else if(effectiveCat!=='All'){
-    // (2026-07-13) all folders include lit dialogues; prev: empty if no songs
+    // (2026-07-13) exclude lit dialogues in Personal mode folders; prev: appended always
     const folderReg = songs.filter(s=>!(s.id && String(s.id).startsWith('lit-')) && (s.categories||[]).includes(effectiveCat));
-    const litAll = state.songs.filter(s=>s.id && String(s.id).startsWith('lit-'));
-    songs = folderReg.concat(litAll);
+    if(inPersonal){
+      songs = folderReg;
+    } else {
+      const litAll = state.songs.filter(s=>s.id && String(s.id).startsWith('lit-'));
+      songs = folderReg.concat(litAll);
+    }
   }
   // (2026-07-13) filter favorited only songs when toggle active; prev: none
   if(state.favOnly && catOverride === undefined){
@@ -3899,6 +4004,23 @@ function isSongMatchingMassPart(s, targetMp){
 }
 
 function getOrderedSongSections(songs){
+  // (2026-07-13) group Personal/Non-Mass songs A-Z instead of Mass Parts; prev: mass only
+  if(state.libraryMode === 'personal'){
+    const sorted = songs.slice().sort((a,b)=> cleanSongTitleForDisplay(a.title||'').localeCompare(cleanSongTitleForDisplay(b.title||'')));
+    const map = new Map();
+    sorted.forEach(s => {
+      const ch = (cleanSongTitleForDisplay(s.title||'').trim().charAt(0) || '#').toUpperCase();
+      const letter = /[A-Z]/.test(ch) ? ch : '#';
+      if(!map.has(letter)) map.set(letter, []);
+      map.get(letter).push(s);
+    });
+    const out = [];
+    // (2026-07-13) sort # numbers section at the top before A-Z; prev: bottom
+    Array.from(map.keys()).sort((a,b)=> a === '#' ? -1 : (b === '#' ? 1 : a.localeCompare(b))).forEach(letter => {
+      out.push({ title: letter, isLiturgical: false, optionalLit: false, massPart: null, songs: map.get(letter) });
+    });
+    return out;
+  }
   const litMetaMap = {};
   getLiturgicalDialogueSongs().forEach((ls, idx)=>{ litMetaMap[ls.id] = { ...ls, orderIdx: idx }; });
 
@@ -4231,6 +4353,47 @@ function buildSongListRowsHtml(catOverride){
       <span>${state.favOnly?'Favorites':'All'}</span>
     </button>`;
 
+  // (2026-07-13) A-Z artist directory view matching song-list style; prev: songs only
+  const effViewCat = catOverride !== undefined ? catOverride : state.filterCat;
+  if(state.libraryMode === 'personal' && effViewCat === 'Artists' && !state.filterArtist && !(state.search && state.search.trim())){
+    const pSongs = state.songs.filter(isPersonalSong);
+    const byArtist = new Map();
+    pSongs.forEach(s => {
+      const name = (s.artist || '').trim() || 'Unknown Artist';
+      const key = name.toLowerCase();
+      if(!byArtist.has(key)) byArtist.set(key, { name, count: 0, folders: new Set() });
+      const rec = byArtist.get(key);
+      rec.count++;
+      (s.categories || []).forEach(c => { if(c) rec.folders.add(c); });
+    });
+    const artists = Array.from(byArtist.values()).sort((a,b)=> a.name.localeCompare(b.name));
+    if(artists.length === 0){
+      return '<div style="padding:48px 24px;text-align:center;color:var(--text-dim);font-size:13.5px;">No artists yet.</div>';
+    }
+    const grouped = new Map();
+    artists.forEach(a => {
+      const ch = (a.name.trim().charAt(0) || '#').toUpperCase();
+      const letter = /[A-Z]/.test(ch) ? ch : '#';
+      if(!grouped.has(letter)) grouped.set(letter, []);
+      grouped.get(letter).push(a);
+    });
+    const letters = Array.from(grouped.keys()).sort((a,b)=> a === '#' ? -1 : (b === '#' ? 1 : a.localeCompare(b)));
+    return letters.map(letter => {
+      const itemsHtml = grouped.get(letter).map(a => {
+        const folderStr = Array.from(a.folders).join(', ');
+        const sub = a.count + (a.count === 1 ? ' song' : ' songs') + (folderStr ? '  &middot;  ' + escapeHtml(folderStr) : '');
+        return `<div class="song-row artist-pick-row" data-pick-artist="${escapeHtml(a.name)}" style="cursor:pointer;">
+          <div style="width:28px;height:28px;border-radius:50%;background:var(--accent-dim);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex-shrink:0;margin-right:10px;">${escapeHtml((a.name[0]||'?').toUpperCase())}</div>
+          <div class="song-main">
+            <div class="song-title" style="font-weight:800;">${escapeHtml(a.name.toUpperCase())}</div>
+            <div class="song-sub">${sub}</div>
+          </div>
+          <span style="color:var(--text-dim);font-size:16px;padding-left:8px;opacity:0.7;">&rsaquo;</span>
+        </div>`;
+      }).join('');
+      return `<div class="song-section-group"><div class="letter-divider"><span class="letter-divider-title">${escapeHtml(letter)}</span></div>${itemsHtml}</div>`;
+    }).join('');
+  }
   // (2026-07-13) render setlist with mass sections & empty slots; prev: subset
   const songs = getFilteredSongsForCurrentView(catOverride);
   const sections = getOrderedSongSections(songs);
@@ -4382,7 +4545,11 @@ function renderListView(animateChipScroll){
   applyFolderTheme(state.filterCat);
   const rows = buildSongListRowsHtml();
 
-  const cats = ['All', 'Favorites', ...state.categories];
+  if(state.libraryMode === 'personal' && !canAccessPersonalLibrary()) state.libraryMode = 'mass';
+  const activeLibCats = state.libraryMode === 'personal' ? (state.personalCategories || []) : state.categories;
+  const cats = state.libraryMode === 'personal'
+    ? ['All', 'Favorites', 'Artists', ...activeLibCats]
+    : ['All', 'Favorites', ...activeLibCats];
   // (2026-07-13) render flag color chips when in flag browse mode; prev: folder chips only
   let chips = '';
   if(state.filterFlag){
@@ -4396,6 +4563,8 @@ function renderListView(animateChipScroll){
       return `<div class="chip ${isActive?'active':''}" data-flag-chip="${f.key}" ${styleAttr}><span class="chip-dot" style="background:${f.color};"></span>${f.name}</div>`;
     }).join('');
     chips = allChip + flagChips;
+  } else if(state.libraryMode === 'personal' && state.filterArtist){
+    chips = `<div class="chip active" data-back-to-artists="1">&larr; Artists &middot; ${escapeHtml(state.filterArtist)}</div>`;
   } else if(state.filterMassPart){
     chips = `<div class="chip active" data-back-to-folders="1">&larr; ${escapeHtml(state.filterMassPart)}</div>`;
   } else {
@@ -4417,7 +4586,12 @@ function renderListView(animateChipScroll){
       return `<div class="chip setlist-chip ${isActive?'active':''}" data-setlist-chip="${sl.id}" style="${isActive ? `background:${st.dim};border-color:${st.accent};color:${st.accent};font-weight:700;` : `background:${st.dim};border-color:${st.accent}66;color:${st.accent};opacity:0.9;`}"><span class="chip-dot" style="background:${st.swatch};"></span><span style="display:inline-flex;align-items:center;margin-right:4px;width:12px;height:12px;color:${st.accent};">${iconSetlist()}</span>${escapeHtml(sl.name)}</div>`;
     }).join('');
 
-    chips = folderChipsHtml + setlistChipsHtml + `<button class="chip-palette-btn ${enabledSetlists.length?'active':''}" id="btn-toggle-chips-setlists" title="Enable / Disable Setlists in Chips" style="margin-left:3px;color:#a855f7;">${iconSetlist()}</button><button class="chip-palette-btn ${state.showChipColorPicker?'active':''}" id="btn-chip-palette" title="Folder Color Theme">${iconPalette()}</button><button class="chip-palette-btn" id="btn-goto-folders" title="Folders & Sort Chips" style="margin-left:3px;">${iconFolder()}</button>`;
+    // (2026-07-13) personal mode shows personal folder chips + add folder btn; prev: mass setlists
+    if(state.libraryMode === 'personal'){
+      chips = folderChipsHtml + `<button class="chip-palette-btn" id="btn-add-personal-folder-chip" title="New Personal Folder" style="margin-left:3px;font-weight:800;font-size:15px;">+</button>`;
+    } else {
+      chips = folderChipsHtml + setlistChipsHtml + `<button class="chip-palette-btn ${enabledSetlists.length?'active':''}" id="btn-toggle-chips-setlists" title="Enable / Disable Setlists in Chips" style="margin-left:3px;color:#a855f7;">${iconSetlist()}</button><button class="chip-palette-btn" id="btn-goto-folders" title="Folders & Sort Chips" style="margin-left:3px;">${iconFolder()}</button>`;
+    }
   }
 
   // (2026-07-13) string match setlist id for theme bar; prev: s.id===filterId
@@ -4442,7 +4616,7 @@ function renderListView(animateChipScroll){
     ? escapeHtml(activeSetlist.name)
     : (state.filterFlag
         ? (state.filterFlag === 'all' ? 'Flags' : `${(SONG_FLAGS.find(x=>x.key===state.filterFlag)||{}).name || ''} Flag`)
-        : (state.filterMassPart ? escapeHtml(state.filterMassPart) : (state.filterCat==='All' ? 'My Songbook' : escapeHtml(state.filterCat))));
+        : (state.libraryMode === 'personal' && state.filterArtist ? escapeHtml(state.filterArtist) : (state.filterMassPart ? escapeHtml(state.filterMassPart) : (state.filterCat==='All' ? (state.libraryMode === 'personal' ? 'Other Songs' : 'My Songbook') : escapeHtml(state.filterCat)))));
   const existingListWrap = document.getElementById('list-wrap');
   // (2026-07-13) fallback to state.lastListScroll when list-wrap was unmounted; prev: 0
   const prevListScroll = existingListWrap ? existingListWrap.scrollTop : (state.lastListScroll || 0);
@@ -4674,12 +4848,37 @@ function renderListView(animateChipScroll){
     updateFabNearBottom();
   }
 
-  // (2026-07-13) wire search toggle, live search input & clear buttons; prev: sort row
+  // (2026-07-13) save & restore previous folder when opening/clearing search; prev: stayed in folder
+  const savePreSearchFilter = ()=>{
+    if(!state._preSearchFilter){
+      state._preSearchFilter = {
+        filterCat: state.filterCat,
+        filterSetlistId: state.filterSetlistId,
+        filterMassPart: state.filterMassPart,
+        filterFlag: state.filterFlag
+      };
+    }
+  };
+  const restorePreSearchFilter = ()=>{
+    if(state._preSearchFilter){
+      state.filterCat = state._preSearchFilter.filterCat;
+      state.filterSetlistId = state._preSearchFilter.filterSetlistId;
+      state.filterMassPart = state._preSearchFilter.filterMassPart;
+      state.filterFlag = state._preSearchFilter.filterFlag;
+      state._preSearchFilter = null;
+      applyFolderTheme(state.filterCat);
+    }
+  };
   const searchToggleBtn = document.getElementById('btn-search-toggle');
   if(searchToggleBtn){
     searchToggleBtn.onclick = ()=>{
       state.searchActive = !state.searchActive;
-      if(!state.searchActive) state.search = '';
+      if(state.searchActive){
+        savePreSearchFilter();
+      } else {
+        state.search = '';
+        restorePreSearchFilter();
+      }
       renderListView();
       if(state.searchActive){
         const inp = document.getElementById('search-input');
@@ -4692,6 +4891,11 @@ function renderListView(animateChipScroll){
   if(searchInp){
     searchInp.oninput = e=>{
       state.search = e.target.value;
+      if(state.search.trim()){
+        savePreSearchFilter();
+      } else {
+        restorePreSearchFilter();
+      }
       const lw = document.getElementById('list-wrap');
       if(lw){
         lw.innerHTML = buildSongListRowsHtml();
@@ -4706,23 +4910,19 @@ function renderListView(animateChipScroll){
       if(e.key === 'Escape'){
         state.search = '';
         state.searchActive = false;
+        restorePreSearchFilter();
         renderListView();
       }
     };
-    // (2026-07-13) stop auto-focusing search on re-render; prev: forced focus
   }
 
   const clearSearchBtn = document.getElementById('btn-clear-search');
   if(clearSearchBtn){
     clearSearchBtn.onclick = ()=>{
       state.search = '';
+      restorePreSearchFilter();
       const inp = document.getElementById('search-input');
       if(inp){ inp.value = ''; inp.focus(); }
-      const lw = document.getElementById('list-wrap');
-      if(lw){
-        lw.innerHTML = buildSongListRowsHtml();
-        wireListWrapRows();
-      }
       renderListView();
     };
   }
@@ -4732,6 +4932,7 @@ function renderListView(animateChipScroll){
     closeSearchBtn.onclick = ()=>{
       state.search = '';
       state.searchActive = false;
+      restorePreSearchFilter();
       renderListView();
     };
   }
@@ -4917,6 +5118,14 @@ function renderListView(animateChipScroll){
     };
   }
   // (2026-07-13) wire button navigating to folders page; prev: none
+  // (2026-07-13) wire + New Personal Folder button on chip bar; prev: none
+  const addPersonalChipBtn = document.getElementById('btn-add-personal-folder-chip');
+  if(addPersonalChipBtn){
+    addPersonalChipBtn.onclick = (e)=>{
+      e.stopPropagation();
+      if(typeof window.promptNewPersonalFolder === 'function') window.promptNewPersonalFolder();
+    };
+  }
   const btnGotoFolders = document.getElementById('btn-goto-folders');
   if(btnGotoFolders){
     btnGotoFolders.onclick = (e)=>{
@@ -4982,11 +5191,12 @@ function renderListView(animateChipScroll){
       render();
     };
   }
+  // (2026-07-13) open full Folders/Seasons page from menu-sort-folders; prev: old modal
   const sortFoldersMenu = document.getElementById('menu-sort-folders');
   if(sortFoldersMenu){
     sortFoldersMenu.onclick = ()=>{
       state.profileMenuOpen = false;
-      state.modal = { type: 'sort-folders' };
+      state.view = 'folders';
       render();
     };
   }
@@ -5082,6 +5292,7 @@ function renderListView(animateChipScroll){
       if(isDraggingChips) return;
       state.filterSetlistId = null;
       state.filterFlag = null;
+      state.filterArtist = null;
       state.filterCat = el.dataset.cat;
       localStorage.setItem('ui:filterCat', state.filterCat);
       state.filterMassPart = null;
@@ -5110,26 +5321,41 @@ function renderListView(animateChipScroll){
       render();
     };
   }
-  // (2026-07-13) smooth chip centering & flag swipe navigation; prev: fast offset & cats only
+  // (2026-07-13) keep chiprow scroll stable when active chip is visible; prev: overscroll jitter
   const newChipRow = document.querySelector('.chiprow');
   if(newChipRow){
+    newChipRow.scrollLeft = prevChipScroll;
     const activeChip = newChipRow.querySelector('.chip.active');
     if(activeChip){
-      const targetLeft = Math.max(0, activeChip.offsetLeft - (newChipRow.clientWidth / 2) + (activeChip.offsetWidth / 2));
-      if(animateChipScroll && Math.abs(prevChipScroll - targetLeft) > 5){
-        newChipRow.scrollLeft = prevChipScroll;
-        setTimeout(()=>{
-          if(newChipRow) newChipRow.scrollTo({ left: targetLeft, behavior: 'smooth' });
-        }, 35);
-      } else {
-        newChipRow.scrollLeft = targetLeft;
+      const viewW = newChipRow.clientWidth;
+      const chipLeft = activeChip.offsetLeft;
+      const chipRight = chipLeft + activeChip.offsetWidth;
+      const isVisible = chipLeft >= prevChipScroll + 10 && chipRight <= prevChipScroll + viewW - 10;
+      if(!isVisible){
+        const maxScroll = Math.max(0, newChipRow.scrollWidth - viewW);
+        const targetLeft = Math.max(0, Math.min(maxScroll, chipLeft - (viewW / 2) + (activeChip.offsetWidth / 2)));
+        if(animateChipScroll){
+          requestAnimationFrame(()=>{
+            if(newChipRow) newChipRow.scrollTo({ left: targetLeft, behavior: 'smooth' });
+          });
+        } else {
+          newChipRow.scrollLeft = targetLeft;
+        }
       }
-    } else {
-      newChipRow.scrollLeft = prevChipScroll;
     }
   }
   const backChip = document.querySelector('[data-back-to-folders]');
-  if(backChip) backChip.onclick = ()=>{ state.filterFlag = null; state.filterMassPart = null; state.filterCat = 'All'; applyFolderTheme('All'); renderListView(); };
+  if(backChip) backChip.onclick = ()=>{ state.filterFlag = null; state.filterMassPart = null; state.filterArtist = null; state.filterCat = 'All'; applyFolderTheme('All'); renderListView(); };
+  // (2026-07-13) wire artist row click & back-to-artists chip; prev: none
+  const backArtistsChip = document.querySelector('[data-back-to-artists]');
+  if(backArtistsChip) backArtistsChip.onclick = ()=>{ state.filterArtist = null; state.filterCat = 'Artists'; renderListView(); };
+  document.querySelectorAll('[data-pick-artist]').forEach(el => {
+    el.onclick = ()=>{
+      state.filterArtist = el.dataset.pickArtist;
+      state.lastListScroll = 0;
+      renderListView();
+    };
+  });
 
   // (2026-07-13) wire horizontal swipe for categories & flags; prev: categories only
   const listSliderTrack = document.getElementById('list-slider-track');
@@ -5542,15 +5768,18 @@ function getViewerSongList(){
   }
   const songs = getFilteredSongsForCurrentView();
   const sections = getOrderedSongSections(songs);
+  // (2026-07-13) keep multi-mass-part songs in each section for swipe; prev: deduped by id
   const ordered = [];
   const seen = new Set();
   sections.forEach(sec=>{
     if(sec.optionalLit && state.hideOptionalCommunionLit) return;
+    const secMp = sec.massPart || '';
     sec.songs.forEach(s=>{
       if(isSongExcluded(s) && s.id !== state.currentId) return;
-      if(!seen.has(s.id)){
-        seen.add(s.id);
-        ordered.push(s);
+      const slotKey = s.id + '::' + secMp;
+      if(!seen.has(slotKey)){
+        seen.add(slotKey);
+        ordered.push({ ...s, _viewerMassPart: secMp || null });
       }
     });
   });
@@ -5789,6 +6018,8 @@ function wireCustomDropdowns(root = document){
     const searchInput = isInputTrigger ? trigger : container.querySelector('.custom-select-search-input');
     if(!hiddenInput) return;
 
+    // (2026-07-13) prevent synthetic input event from reopening artist combobox; prev: reopened
+    let suppressReopen = false;
     const closeMenu = ()=>{
       container.classList.remove('open');
       trigger.setAttribute('aria-expanded', 'false');
@@ -5834,6 +6065,7 @@ function wireCustomDropdowns(root = document){
     if(searchInput){
       if(!isInputTrigger) searchInput.onclick = (e)=> e.stopPropagation();
       searchInput.oninput = ()=>{
+        if(suppressReopen) return;
         if(isInputTrigger && !container.classList.contains('open')) openMenu();
         const cleanPunct = s => (s || '').toLowerCase().replace(/[^a-z0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
         const rawQ = searchInput.value.trim();
@@ -5858,14 +6090,17 @@ function wireCustomDropdowns(root = document){
             dyn.onclick = (e)=>{
               e.stopPropagation();
               const val = dyn.dataset.value;
+              suppressReopen = true;
               hiddenInput.value = val;
               if(labelSpan) labelSpan.textContent = val;
               closeMenu();
+              if(isInputTrigger) trigger.blur();
               hiddenInput.dispatchEvent(new Event('input', { bubbles: true }));
               hiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
               if(typeof hiddenInput.onchange === 'function'){
                 hiddenInput.onchange({ target: hiddenInput });
               }
+              suppressReopen = false;
             };
             optionsWrap.insertBefore(dyn, optionsWrap.firstChild);
           }
@@ -5888,12 +6123,15 @@ function wireCustomDropdowns(root = document){
         opt.classList.add('selected');
         opt.setAttribute('aria-selected', 'true');
         opt.insertAdjacentHTML('beforeend', `<span class="custom-select-check">${iconCheckSmall()}</span>`);
+        suppressReopen = true;
         closeMenu();
+        if(isInputTrigger) trigger.blur();
         hiddenInput.dispatchEvent(new Event('input', { bubbles: true }));
         hiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
         if(typeof hiddenInput.onchange === 'function'){
           hiddenInput.onchange({ target: hiddenInput });
         }
+        suppressReopen = false;
       };
     });
   });
@@ -5901,6 +6139,7 @@ function wireCustomDropdowns(root = document){
 
 // (2026-07-13) canonical mass part sorting & inline title dropdown; prev: unsorted & squished
 function renderMassPartCueCard(song, isPeek = false){
+  if(isPersonalSong(song)) return '';
   // (2026-07-13) render piano pitch finder on liturgical dialogue songs; prev: omitted
   if(song.id && String(song.id).startsWith('lit-')){
     // (2026-07-13) only show piano on dialogue songs with chords; prev: all lit- songs
@@ -7480,7 +7719,11 @@ function renderViewer(){
   for(let i=0;i<beatsPerBar;i++) beatDots += `<span class="beat-dot" data-beat="${i}"></span>`;
 
   const songList = getViewerSongList();
-  const currentIndex = songList.findIndex(s=>s.id===song.id);
+  // (2026-07-13) match viewer index by id + active mass part; prev: id only
+  let currentIndex = state.selectedViewerMassPart
+    ? songList.findIndex(s => s.id === song.id && s._viewerMassPart === state.selectedViewerMassPart)
+    : -1;
+  if(currentIndex < 0) currentIndex = songList.findIndex(s=>s.id===song.id);
   const prevSong = currentIndex > 0 ? songList[currentIndex - 1] : null;
   const nextSong = currentIndex >= 0 && currentIndex < songList.length - 1 ? songList[currentIndex + 1] : null;
 
@@ -7693,11 +7936,11 @@ function renderViewer(){
   // (2026-07-13) wire prev/next songs, touch swiping, and liturgical cue toggles
   const prevBtn = document.getElementById('btn-prev-song');
   if(prevBtn && prevSong){
-    prevBtn.onclick = ()=> openViewer(prevSong.id, state.cameFromSetlistId);
+    prevBtn.onclick = ()=> openViewer(prevSong.id, state.cameFromSetlistId, prevSong._viewerMassPart);
   }
   const nextBtn = document.getElementById('btn-next-song');
   if(nextBtn && nextSong){
-    nextBtn.onclick = ()=> openViewer(nextSong.id, state.cameFromSetlistId);
+    nextBtn.onclick = ()=> openViewer(nextSong.id, state.cameFromSetlistId, nextSong._viewerMassPart);
   }
   // (2026-07-13) wire custom dropdown for viewer mass part; prev: select
   wireCustomDropdowns(app);
@@ -7969,14 +8212,14 @@ function renderViewer(){
             sliderTrack.style.transition = 'transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)';
             sliderTrack.style.transform = 'translate3d(-100%, 0, 0)';
           }
-          setTimeout(()=> openViewer(nextSong.id, state.cameFromSetlistId), 180);
+          setTimeout(()=> openViewer(nextSong.id, state.cameFromSetlistId, nextSong._viewerMassPart), 180);
           return;
         } else if(swipeDx > 0 && prevSong){
           if(sliderTrack){
             sliderTrack.style.transition = 'transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)';
             sliderTrack.style.transform = 'translate3d(100%, 0, 0)';
           }
-          setTimeout(()=> openViewer(prevSong.id, state.cameFromSetlistId), 180);
+          setTimeout(()=> openViewer(prevSong.id, state.cameFromSetlistId, prevSong._viewerMassPart), 180);
           return;
         }
       }
@@ -8007,8 +8250,8 @@ function renderViewer(){
   }
   document.onkeydown = (e)=>{
     if(state.view==='viewer' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
-      if(e.key==='ArrowLeft' && prevSong) openViewer(prevSong.id, state.cameFromSetlistId);
-      if(e.key==='ArrowRight' && nextSong) openViewer(nextSong.id, state.cameFromSetlistId);
+      if(e.key==='ArrowLeft' && prevSong) openViewer(prevSong.id, state.cameFromSetlistId, prevSong._viewerMassPart);
+      if(e.key==='ArrowRight' && nextSong) openViewer(nextSong.id, state.cameFromSetlistId, nextSong._viewerMassPart);
     }
   };
   document.getElementById('btn-adjust').onclick = ()=>{ state.modal = {type:'adjust', id:song.id}; renderViewer(); };
@@ -8071,10 +8314,18 @@ function renderViewer(){
   const wireChartChordClicks = ()=>{
     const chartContent = document.getElementById('chart-scroll-content');
     const chartToks = chartContent ? Array.from(chartContent.querySelectorAll('.chord-tok')) : [];
+    // (2026-07-13) play tapped chords in Piano mode too; diagram only when tray off; prev: chords only
     document.querySelectorAll('.chord-tok').forEach(el => {
       el.onpointerdown = (e)=>{
         const ch = el.dataset.chord;
         if(!ch) return;
+        if(state.showStickyPiano && state.stickyTrayMode === 'piano'){
+          e.stopPropagation();
+          playPianoChord(ch);
+          const r = document.getElementById('sticky-piano-readout');
+          if(r) r.textContent = ch;
+          return;
+        }
         if(state.showStickyPiano && state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'){
           e.stopPropagation();
           const idx = chartToks.indexOf(el);
@@ -8090,7 +8341,7 @@ function renderViewer(){
       el.onclick = (e)=>{
         const ch = el.dataset.chord;
         if(!ch) return;
-        if(state.showStickyPiano && state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'){
+        if(state.showStickyPiano && (state.stickyTrayMode === 'piano' || (state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'))){
           e.stopPropagation();
           return;
         }
@@ -8934,10 +9185,11 @@ function openEditor(id, cameFrom){
   document.querySelectorAll('.modal-backdrop, #modal-bg').forEach(el=>el.remove());
   const song = id ? state.songs.find(s=>s.id===id) : null;
   // (2026-07-13) pre-select active folder & mass part on new song; prev: empty []
-  const defaultCats = (!state.filterMassPart && !state.filterFlag && !state.filterSetlistId && state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Uncategorized') ? [state.filterCat] : [];
-  const defaultMassParts = state.filterMassPart ? [state.filterMassPart] : [];
+  const isPersonalDraft = song ? isPersonalSong(song) : (state.libraryMode === 'personal');
+  const defaultCats = (!state.filterMassPart && !state.filterFlag && !state.filterSetlistId && state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites' && state.filterCat !== 'Uncategorized') ? [state.filterCat] : [];
+  const defaultMassParts = (!isPersonalDraft && state.filterMassPart) ? [state.filterMassPart] : [];
   state.editingDraft = song ? {...song, introMelody: song.introMelody || ''} : {
-    id: uid(), title:'', artist:'', key:'C', capo:0, tempo:90, timeSig:'4/4', style:'', instrument:'',
+    id: uid(), library: isPersonalDraft ? 'personal' : 'mass', title:'', artist:'', key:'C', capo:0, tempo:90, timeSig:'4/4', style:'', instrument:'',
     introMelody: '', categories: defaultCats, massParts: defaultMassParts, favorite:false, transposeOffset:0, dateAdded: Date.now(), body:''
   };
   if(!state.editingDraft.categories){
@@ -8964,9 +9216,10 @@ function renderEditor(){
   const isExisting = !!state.songs.find(s=>s.id===d.id);
   // (2026-07-13) only hide delete for lit dialogues in editor; prev: all Misal Romano
   const isLitDialogue = isUndeletableDialogue(d);
-  // (2026-07-13) dropdown options for artist & composers; prev: plain text input
-  const knownArtists = getAllKnownArtists();
-  const currentArtist = (d.artist || getEffectiveSongArtist(d) || '').trim();
+  // (2026-07-13) separate author list for Personal vs Mass songs in editor; prev: shared
+  const isPersonalDraft = isPersonalSong(d);
+  const knownArtists = isPersonalDraft ? getAllKnownPersonalArtists() : getAllKnownArtists();
+  const currentArtist = (d.artist || (isPersonalDraft ? '' : getEffectiveSongArtist(d)) || '').trim();
   const isKnown = knownArtists.includes(currentArtist);
   const isCustom = !!(currentArtist && !isKnown);
   const artistOptions = [
@@ -8975,6 +9228,10 @@ function renderEditor(){
     ...(currentArtist && !knownArtists.includes(currentArtist) ? [{ value: currentArtist, label: currentArtist }] : [])
   ];
   const sectionNames = ['Verse','Chorus','Bridge','Intro','Outro','Pre-Chorus'];
+  // (2026-07-13) edit/copy/export live transposed chords with chip & reversible save; prev: base only
+  const editTransposeSemi = Number(d.transposeOffset) || 0;
+  const editTransposeLabel = editTransposeSemi ? (editTransposeSemi > 0 ? '+' + editTransposeSemi : String(editTransposeSemi)) : '';
+  const editDisplayBody = editTransposeSemi ? transposeBody(d.body || '', editTransposeSemi, !!d.preferFlats) : (d.body || '');
   const container = document.getElementById('editor-overlay') || app;
 
   container.innerHTML = `
@@ -9057,16 +9314,17 @@ function renderEditor(){
         <div class="hint" style="font-size:11px;color:var(--text-dim);margin-top:3px;">Type note letters separated by spaces. If you add 2 lines, 2 separate staffs will be drawn over the intro.</div>
         <div id="f-intro-melody-preview" style="margin-top:8px;background:var(--bg-elev2);border:1px dashed var(--line);border-radius:8px;padding:8px 12px;">${renderIntroMelodySection(d.introMelody)}</div>
       </div>
+      ${isPersonalDraft ? '' : `
       <div class="field" id="field-massparts">
         <label>Mass Part <span class="req">*</span></label>
         <div class="cat-toggle-wrap" id="mp-toggle-wrap">
           ${state.massParts.map(c=>`<div class="cat-toggle mp-toggle ${((d.massParts||[]).includes(c))?'selected':''}" data-mp="${escapeHtml(c)}">${escapeHtml(c)}</div>`).join('')}
         </div>
-      </div>
+      </div>`}
       <div class="field">
-        <label>Folders / seasons</label>
+        <label>${isPersonalDraft ? 'Personal Folders' : 'Folders / seasons'}</label>
         <div class="cat-toggle-wrap" id="cat-toggle-wrap">
-          ${state.categories.map(c=>{
+          ${(isPersonalDraft ? (state.personalCategories || []) : state.categories).map(c=>{
             const ct = getFolderTheme(c);
             const isSel = (d.categories||[]).includes(c);
             const st = isSel ? `background:${ct.dim};border-color:${ct.accent};color:${ct.accent};` : `border-color:${ct.dim};`;
@@ -9075,9 +9333,12 @@ function renderEditor(){
         </div>
       </div>
       <div class="field">
-        <!-- (2026-07-13) move Copy button into Export & Copy panel; prev: beside OCR -->
+        <!-- (2026-07-13) show transpose offset chip in editor chord chart header; prev: none -->
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-          <label style="margin:0;">Chord chart</label>
+          <div style="display:flex;align-items:center;gap:7px;">
+            <label style="margin:0;">Chord chart</label>
+            ${editTransposeLabel ? `<span class="editor-transpose-chip" title="Transposed ${editTransposeLabel} — edits save cleanly to original key">${editTransposeLabel}</span>` : ''}
+          </div>
           <button type="button" class="quick-chip" id="btn-upload-img-lyrics" style="background:var(--accent);color:#111318;border-color:transparent;font-weight:800;padding:5px 11px;">Upload Img Lyrics</button>
         </div>
         <div class="quick-insert-row">
@@ -9086,14 +9347,17 @@ function renderEditor(){
           <button type="button" class="quick-chip priest-chip" data-ins-section="Priest">Priest</button>
           <button type="button" class="quick-chip response-chip" data-ins-section="Response">Response</button>
         </div>
-        <textarea id="f-body" placeholder="Put the chord line directly above its lyric line, e.g.&#10;G          C      G&#10;Amazing grace, how sweet the sound">${escapeHtml(d.body)}</textarea>
+        <textarea id="f-body" placeholder="Put the chord line directly above its lyric line, e.g.&#10;G          C      G&#10;Amazing grace, how sweet the sound">${escapeHtml(editDisplayBody)}</textarea>
         <div class="hint">Type <b>--</b> or <b>==</b> then space/enter for a divider. Wrap chords like <b>&gt; G D Em</b> for yellow inline chords.</div>
       </div>
       <!-- (2026-07-13) polished Export & Copy card with Copy/PNG/PDF/DOCX/PPT; prev: basic row -->
       <div class="field" style="margin-top:8px;">
         <div class="export-panel-card">
           <div class="export-panel-head">
-            <label style="margin:0;">Export &amp; Copy</label>
+            <div style="display:flex;align-items:center;gap:7px;">
+              <label style="margin:0;">Export &amp; Copy</label>
+              ${editTransposeLabel ? `<span class="editor-transpose-chip">${editTransposeLabel}</span>` : ''}
+            </div>
             <div class="export-seg-toggle" id="ed-export-mode-wrap" role="group" aria-label="Export Content Mode">
               <button type="button" class="export-seg-btn is-active" data-export-mode="chords">With Chords</button>
               <button type="button" class="export-seg-btn" data-export-mode="lyrics">Lyrics Only</button>
@@ -9378,13 +9642,20 @@ function renderEditor(){
       }
     };
   }
-  const getLiveEditorExportSong = ()=>({
-    ...d,
-    title: (document.getElementById('f-title')?.value || d.title || 'Untitled Song').trim(),
-    artist: (document.getElementById('f-artist')?.value || d.artist || '').trim(),
-    key: (document.getElementById('f-key')?.value || d.key || '').trim(),
-    body: bodyEl ? bodyEl.value : (d.body || '')
-  });
+  const getLiveEditorExportSong = ()=>{
+    const rawKey = (document.getElementById('f-key')?.value || d.key || '').trim();
+    const effKey = (editTransposeSemi && rawKey && typeof transposeChord === 'function')
+      ? transposeChord(rawKey, editTransposeSemi, !!d.preferFlats)
+      : rawKey;
+    return {
+      ...d,
+      title: (document.getElementById('f-title')?.value || d.title || 'Untitled Song').trim(),
+      artist: (document.getElementById('f-artist')?.value || d.artist || '').trim(),
+      key: effKey ? (editTransposeLabel ? effKey + ' (' + editTransposeLabel + ')' : effKey) : '',
+      transposeOffset: 0,
+      body: bodyEl ? bodyEl.value : editDisplayBody
+    };
+  };
   // (2026-07-13) wire segmented Chords/Lyrics mode & unified Copy button; prev: checkbox
   let editorExportLyricsOnly = false;
   document.querySelectorAll('#ed-export-mode-wrap .export-seg-btn').forEach(btn => {
@@ -9403,7 +9674,7 @@ function renderEditor(){
       const lyricsOnly = isExportLyricsOnly();
       const text = lyricsOnly
         ? (typeof window.extractSongLyricsOnlyText === 'function' ? window.extractSongLyricsOnlyText(live) : (live.body || ''))
-        : String(live.body || '').replace(/^s*>s?/gm, '').trim();
+        : String(live.body || '').replace(/^\s*>\s?/gm, '').trim();
       if(!text.trim()){ showToast('Nothing to copy'); return; }
       try{
         if(navigator.clipboard && navigator.clipboard.writeText){
@@ -9501,13 +9772,15 @@ function renderEditor(){
       titleField.classList.remove('invalid');
     }
     const mpWrap = document.getElementById('mp-toggle-wrap');
-    if(!d.massParts || d.massParts.length===0){
-      mpWrap.classList.add('invalid');
-      const mpField = document.getElementById('field-massparts');
-      mpField.classList.remove('shake'); void mpField.offsetWidth; mpField.classList.add('shake');
-      hasError = true;
-    } else {
-      mpWrap.classList.remove('invalid');
+    if(!isPersonalSong(d)){
+      if(!d.massParts || d.massParts.length===0){
+        if(mpWrap) mpWrap.classList.add('invalid');
+        const mpField = document.getElementById('field-massparts');
+        if(mpField){ mpField.classList.remove('shake'); void mpField.offsetWidth; mpField.classList.add('shake'); }
+        hasError = true;
+      } else if(mpWrap){
+        mpWrap.classList.remove('invalid');
+      }
     }
     if(hasError){
       const targetEl = titleVal ? document.getElementById('field-massparts') : titleField;
@@ -9536,8 +9809,13 @@ function renderEditor(){
       userEdited: true,
       title: d.isLiturgical ? titleVal : cleanSongTitleForDisplay(titleVal).toUpperCase(),
       // (2026-07-13) read artist value directly from typeable dropdown; prev: complex
+      library: isPersonalSong(d) ? 'personal' : 'mass',
       artist: (function(){
         const raw = (document.getElementById('f-artist')?.value || '').trim();
+        if(isPersonalSong(d)){
+          if(raw) registerPersonalArtist(raw);
+          return raw;
+        }
         const finalA = raw || inferSongArtist(titleVal, document.getElementById('f-body').value) || '';
         if(finalA) registerKnownArtist(finalA);
         return finalA;
@@ -9551,9 +9829,16 @@ function renderEditor(){
       instrument: document.getElementById('f-instrument').value.trim(),
       categories: d.categories || [],
       massParts: d.massParts || [],
-      body: document.getElementById('f-body').value,
+      // (2026-07-13) reverse-transpose edited chords back to base key while keeping offset; prev: raw
+      transposeOffset: editTransposeSemi,
+      body: editTransposeSemi
+        ? transposeBody(document.getElementById('f-body').value, -editTransposeSemi, !!d.preferFlats)
+        : document.getElementById('f-body').value,
     };
-    if(song.artist) registerKnownArtist(song.artist);
+    if(song.artist){
+      if(isPersonalSong(song)) registerPersonalArtist(song.artist);
+      else registerKnownArtist(song.artist);
+    }
     const idx = state.songs.findIndex(s=>s.id===song.id);
     // (2026-07-13) capture previous song snapshot for Save Undo snackbar; prev: none
     const prevSongSnap = idx >= 0 ? JSON.parse(JSON.stringify(state.songs[idx])) : null;
@@ -9931,30 +10216,46 @@ function renderFoldersView(){
     };
   });
 
+  // (2026-07-13) double confirmation & move folder to trash; prev: single permanent delete
+  window.confirmAndTrashFolder = (cat, onDone)=>{
+    showConfirmModal({
+      title: 'Move Folder to Trash?',
+      message: `Move folder "${cat}" to Trash? Songs inside won't be deleted.`,
+      confirmText: 'Continue',
+      danger: true,
+      onConfirm: ()=>{
+        setTimeout(()=>{
+          showConfirmModal({
+            title: 'Confirm Move to Trash',
+            message: `Are you sure you want to move "${cat}" to the Trash Bin? You can still restore it from Trash later.`,
+            confirmText: 'Move to Trash',
+            danger: true,
+            onConfirm: async ()=>{
+              const affected = state.songs.filter(s=>(s.categories||[]).includes(cat));
+              const trashId = await moveToTrash('folder', { name: cat, songIds: affected.map(s=>s.id) });
+              state.categories = state.categories.filter(c=>c!==cat);
+              LocalAdapter.save('categories', state.categories);
+              Store.saveCategories(state.categories).catch(err=>console.warn(err));
+              for(const s of affected){
+                s.categories = s.categories.filter(c=>c!==cat);
+                LocalAdapter.save('song:'+s.id, s);
+                Store.saveSong(s).catch(err=>console.warn(err));
+              }
+              if(state.filterCat===cat) state.filterCat = 'All';
+              if(typeof onDone === 'function') onDone();
+              showToast(`Moved folder "${cat}" to trash`, {
+                undo: async ()=>{ if(trashId){ await restoreFromTrash(trashId); render(); } }
+              });
+            }
+          });
+        }, 60);
+      }
+    });
+  };
   document.querySelectorAll('[data-delete-folder-cat]').forEach(btn=>{
     btn.onclick = (e)=>{
       e.stopPropagation();
-      const cat = btn.dataset.deleteFolderCat;
-      showConfirmModal({
-        title: 'Delete Folder',
-        message: `Delete folder "${cat}" from database? Songs inside won't be deleted.`,
-        confirmText: 'Delete',
-        danger: true,
-        onConfirm: async ()=>{
-          state.categories = state.categories.filter(c=>c!==cat);
-          LocalAdapter.save('categories', state.categories);
-          Store.saveCategories(state.categories).catch(err=>console.warn(err));
-          const affected = state.songs.filter(s=>(s.categories||[]).includes(cat));
-          for(const s of affected){
-            s.categories = s.categories.filter(c=>c!==cat);
-            LocalAdapter.save('song:'+s.id, s);
-            Store.saveSong(s).catch(err=>console.warn(err));
-          }
-          if(state.filterCat===cat) state.filterCat = 'All';
-          showToast('Folder deleted from database');
-          renderFoldersView();
-        }
-      });
+      window.confirmAndTrashFolder(btn.dataset.deleteFolderCat, ()=> renderFoldersView());
     };
   });
 
@@ -10508,6 +10809,42 @@ function sidebarHtml(){
         <div class="side-section-label">BROWSE BY MASS PART</div>
         ${massPartItems}
         <div class="side-item side-add" id="side-add-masspart"><span>+ New Mass Part</span></div>
+        <!-- (2026-07-13) show Other / Personal Songs only for master accounts; prev: all users -->
+        ${canAccessPersonalLibrary() ? (
+          '<div class="side-section-label" style="margin-top:10px;">OTHER / PERSONAL SONGS</div>' +
+          '<div class="side-item ' + (state.libraryMode==='personal' && !state.filterFlag && state.filterCat==='All'?'selected':'') + '" id="side-goto-personal-all" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;">' +
+            '<span style="display:flex;align-items:center;flex-shrink:0;color:var(--accent);">' + iconMusic() + '</span>' +
+            '<span style="flex:1;text-align:left;">All Other Songs</span>' +
+            '<span class="side-count">' + (state.songs||[]).filter(isPersonalSong).length + '</span>' +
+          '</div>' +
+          '<div class="side-item ' + (state.libraryMode==='personal' && !state.filterFlag && state.filterCat==='Favorites'?'selected':'') + '" id="side-goto-personal-fav" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;">' +
+            '<span style="display:flex;align-items:center;flex-shrink:0;color:var(--chord);">' + iconStar(true) + '</span>' +
+            '<span style="flex:1;text-align:left;">Favorites</span>' +
+            '<span class="side-count">' + (state.songs||[]).filter(s=>isPersonalSong(s) && s.favorite).length + '</span>' +
+          '</div>' +
+          '<div class="side-item ' + (state.libraryMode==='personal' && !state.filterFlag && (state.filterCat==='Artists' || state.filterArtist)?'selected':'') + '" id="side-goto-personal-artists" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;">' +
+            '<span style="display:flex;align-items:center;flex-shrink:0;color:var(--accent);">&#9834;</span>' +
+            '<span style="flex:1;text-align:left;">Artists</span>' +
+            '<span class="side-count">' + getAllKnownPersonalArtists().length + '</span>' +
+          '</div>' +
+          '<div class="side-item ' + (state.libraryMode==='personal' && state.filterFlag?'selected':'') + '" id="side-goto-personal-flags" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;">' +
+            '<span style="display:flex;align-items:center;flex-shrink:0;"><span class="song-flag-pill" style="background-color:#ef4444;width:13px;height:17px;margin:0 1px 0 0;"></span></span>' +
+            '<span style="flex:1;text-align:left;">Flags</span>' +
+            '<span class="side-count">' + (state.songs||[]).filter(s=>isPersonalSong(s) && getSongFlag(s)).length + '</span>' +
+          '</div>' +
+          (state.personalCategories || []).map(pc => {
+            const pCount = (state.songs||[]).filter(s=>isPersonalSong(s) && (s.categories||[]).includes(pc)).length;
+            const pSel = state.libraryMode==='personal' && !state.filterFlag && state.filterCat===pc;
+            const pct = getFolderTheme(pc);
+            return '<div class="side-item ' + (pSel?'selected':'') + '" data-goto-personal-cat="' + escapeHtml(pc) + '" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;">' +
+              '<span class="chip-dot" style="background:' + pct.swatch + ';width:8px;height:8px;flex-shrink:0;"></span>' +
+              '<span style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(pc) + '</span>' +
+              '<span class="side-count">' + pCount + '</span>' +
+              '<button type="button" class="icon-btn folder-act-btn" data-del-personal-folder="' + escapeHtml(pc) + '" title="Delete personal folder" style="width:24px;height:24px;color:var(--text-dim);">' + iconTrash() + '</button>' +
+            '</div>';
+          }).join('') +
+          '<div class="side-item side-add" id="side-add-personal-folder"><span>+ New personal folder</span></div>'
+        ) : ''}
         <div class="side-item side-add" id="side-import-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconImport()}</span><span style="flex:1;text-align:left;">Import .gsma / .gsm</span><input type="file" id="gsma-file-input" style="display:none;"/></div>
         <div class="side-item side-add" id="side-export-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconExport()}</span><span style="flex:1;text-align:left;">Export .gsma</span></div>
         <!-- (2026-07-13) move trash bin below export in sidebar; prev: above folders -->
@@ -10616,32 +10953,42 @@ function wireSidebar(){
       });
     };
   });
-  // (2026-07-13) confirm modal for sidebar folder delete; prev: window.confirm
+  // (2026-07-13) double confirmation & trash for sidebar folder delete; prev: single confirm
   document.querySelectorAll('[data-del-folder]').forEach(btn=>{
     btn.onclick = (e)=>{
       e.stopPropagation();
       const cat = btn.dataset.delFolder;
       closeSidebar(()=>{
-        showConfirmModal({
-          title: 'Delete Folder',
-          message: `Delete folder "${cat}" from database? Songs inside won't be deleted.`,
-          // (2026-07-13) move deleted folder & song associations to trash; prev: none
-          confirmText: 'Move to Trash',
-          danger: true,
-          onConfirm: async ()=>{
-            const affected = state.songs.filter(s=>(s.categories||[]).includes(cat));
-            await moveToTrash('folder', { name: cat, songIds: affected.map(s=>s.id) });
-            state.categories = state.categories.filter(c=>c!==cat);
-            await Store.saveCategories(state.categories);
-            for(const s of affected){
-              s.categories = s.categories.filter(c=>c!==cat);
-              await Store.saveSong(s);
+        if(typeof window.confirmAndTrashFolder === 'function'){
+          window.confirmAndTrashFolder(cat, ()=> render());
+        } else {
+          showConfirmModal({
+            title: 'Move Folder to Trash?',
+            message: `Move folder "${cat}" to Trash? Songs inside won't be deleted.`,
+            confirmText: 'Continue',
+            danger: true,
+            onConfirm: ()=>{
+              setTimeout(()=>{
+                showConfirmModal({
+                  title: 'Confirm Move to Trash',
+                  message: `Are you sure you want to move "${cat}" to the Trash Bin?`,
+                  confirmText: 'Move to Trash',
+                  danger: true,
+                  onConfirm: async ()=>{
+                    const affected = state.songs.filter(s=>(s.categories||[]).includes(cat));
+                    const trashId = await moveToTrash('folder', { name: cat, songIds: affected.map(s=>s.id) });
+                    state.categories = state.categories.filter(c=>c!==cat);
+                    await Store.saveCategories(state.categories);
+                    for(const s of affected){ s.categories = s.categories.filter(c=>c!==cat); await Store.saveSong(s); }
+                    if(state.filterCat===cat) state.filterCat = 'All';
+                    render();
+                    showToast(`Moved folder "${cat}" to trash`, { undo: async ()=>{ if(trashId){ await restoreFromTrash(trashId); render(); } } });
+                  }
+                });
+              }, 60);
             }
-            if(state.filterCat===cat) state.filterCat = 'All';
-            showToast(`Moved folder "${cat}" to trash`);
-            render();
-          }
-        });
+          });
+        }
       });
     };
   });
@@ -10650,6 +10997,135 @@ function wireSidebar(){
   });
   document.getElementById('side-add-folder').onclick = ()=>{ closeSidebar(()=>{ state.modal={type:'categories'}; renderListView(); }); };
   document.getElementById('side-add-masspart').onclick = ()=>{ closeSidebar(()=>{ state.modal={type:'massparts'}; renderListView(); }); };
+  // (2026-07-13) wire Personal Songs sidebar navigation & folder management; prev: none
+  const setLibraryMode = (mode)=>{
+    state.libraryMode = mode === 'personal' ? 'personal' : 'mass';
+    try{ localStorage.setItem('ui:libraryMode', state.libraryMode); }catch(e){}
+  };
+  document.querySelectorAll('[data-goto-all], [data-goto-fav], [data-goto-flags], [data-goto-cat], [data-goto-masspart]').forEach(el => {
+    el.addEventListener('click', ()=>{ setLibraryMode('mass'); }, true);
+  });
+  window.promptNewPersonalFolder = ()=>{
+    const name = window.prompt('New personal folder name (e.g. Pop, OPM, Acoustic, Wedding):');
+    if(!name || !name.trim()) return;
+    const clean = name.trim();
+    if(!Array.isArray(state.personalCategories)) state.personalCategories = [];
+    if(!state.personalCategories.some(c => c.toLowerCase() === clean.toLowerCase())){
+      state.personalCategories.push(clean);
+      LocalAdapter.save('meta:personalCategories', state.personalCategories);
+      Store.savePersonalCategories(state.personalCategories).catch(()=>{});
+      showToast(`Created folder "${clean}"`);
+    }
+    setLibraryMode('personal');
+    state.filterSetlistId = null;
+    state.filterMassPart = null;
+    state.filterFlag = null;
+    state.filterCat = clean;
+    renderListView();
+  };
+  const sidePersonalAll = document.getElementById('side-goto-personal-all');
+  if(sidePersonalAll) sidePersonalAll.onclick = ()=>{
+    closeSidebar(()=>{
+      setLibraryMode('personal');
+      state.filterSetlistId = null;
+      state.filterMassPart = null;
+      state.filterFlag = null;
+      state.filterCat = 'All';
+      renderListView();
+    });
+  };
+  // (2026-07-13) wire Favorites item inside Other / Personal Songs sidebar; prev: none
+  const sidePersonalFav = document.getElementById('side-goto-personal-fav');
+  if(sidePersonalFav) sidePersonalFav.onclick = ()=>{
+    closeSidebar(()=>{
+      setLibraryMode('personal');
+      state.filterSetlistId = null;
+      state.filterMassPart = null;
+      state.filterFlag = null;
+      state.filterCat = 'Favorites';
+      renderListView();
+    });
+  };
+  // (2026-07-13) wire Artists item in Other / Personal Songs sidebar; prev: none
+  const sidePersonalArtists = document.getElementById('side-goto-personal-artists');
+  if(sidePersonalArtists) sidePersonalArtists.onclick = ()=>{
+    closeSidebar(()=>{
+      setLibraryMode('personal');
+      state.filterSetlistId = null;
+      state.filterMassPart = null;
+      state.filterFlag = null;
+      state.filterArtist = null;
+      state.filterCat = 'Artists';
+      renderListView();
+    });
+  };
+  const sidePersonalFlags = document.getElementById('side-goto-personal-flags');
+  if(sidePersonalFlags) sidePersonalFlags.onclick = ()=>{
+    closeSidebar(()=>{
+      setLibraryMode('personal');
+      state.filterSetlistId = null;
+      state.filterMassPart = null;
+      state.filterFlag = 'all';
+      renderListView();
+    });
+  };
+  document.querySelectorAll('[data-goto-personal-cat]').forEach(el => {
+    el.onclick = (e)=>{
+      if(e.target && e.target.closest('[data-del-personal-folder]')) return;
+      const pc = el.dataset.gotoPersonalCat;
+      closeSidebar(()=>{
+        setLibraryMode('personal');
+        state.filterSetlistId = null;
+        state.filterMassPart = null;
+        state.filterFlag = null;
+        state.filterCat = pc;
+        renderListView();
+      });
+    };
+  });
+  document.querySelectorAll('[data-del-personal-folder]').forEach(btn => {
+    btn.onclick = (e)=>{
+      e.stopPropagation();
+      const pc = btn.dataset.delPersonalFolder;
+      closeSidebar(()=>{
+        showConfirmModal({
+          title: 'Move Personal Folder to Trash?',
+          message: `Move folder "${pc}" to Trash? Songs inside won't be deleted.`,
+          confirmText: 'Continue',
+          danger: true,
+          onConfirm: ()=>{
+            setTimeout(()=>{
+              showConfirmModal({
+                title: 'Confirm Move to Trash',
+                message: `Are you sure you want to move "${pc}" to the Trash Bin?`,
+                confirmText: 'Move to Trash',
+                danger: true,
+                onConfirm: async ()=>{
+                  const affected = state.songs.filter(s=>isPersonalSong(s) && (s.categories||[]).includes(pc));
+                  const trashId = await moveToTrash('folder', { name: pc, songIds: affected.map(s=>s.id) });
+                  state.personalCategories = (state.personalCategories || []).filter(c=>c!==pc);
+                  LocalAdapter.save('meta:personalCategories', state.personalCategories);
+                  Store.savePersonalCategories(state.personalCategories).catch(()=>{});
+                  for(const s of affected){
+                    s.categories = (s.categories||[]).filter(c=>c!==pc);
+                    LocalAdapter.save('song:'+s.id, s);
+                    Store.saveSong(s).catch(()=>{});
+                  }
+                  if(state.filterCat === pc) state.filterCat = 'All';
+                  render();
+                  showToast(`Moved folder "${pc}" to trash`, { undo: async ()=>{ if(trashId){ await restoreFromTrash(trashId); render(); } } });
+                }
+              });
+            }, 60);
+          }
+        });
+      });
+    };
+  });
+  const sideAddPersonalFolder = document.getElementById('side-add-personal-folder');
+  if(sideAddPersonalFolder) sideAddPersonalFolder.onclick = ()=>{
+    closeSidebar(()=>{ window.promptNewPersonalFolder(); });
+  };
   // (2026-07-13) shared .gsma/.gsm import runner for picker & Android Open-With; prev: inline
   const importBtn = document.getElementById('side-import-gsma');
   const fileInput = document.getElementById('gsma-file-input');
@@ -12015,27 +12491,40 @@ function wireModal(){
     };
   }
   // (2026-07-13) confirm modal for folder manager delete; prev: window.confirm
+  // (2026-07-13) double confirm & trash on modal folder delete; prev: permanent delete
   document.querySelectorAll('[data-del]').forEach(el=>{
     el.onclick = ()=>{
       const cat = el.dataset.del;
-      showConfirmModal({
-        title: 'Delete Folder',
-        message: `Delete folder "${cat}" from database? Songs inside won't be deleted.`,
-        confirmText: 'Delete',
-        danger: true,
-        onConfirm: async ()=>{
-          state.categories = state.categories.filter(c=>c!==cat);
-          await Store.saveCategories(state.categories);
-          const affected = state.songs.filter(s=>(s.categories||[]).includes(cat));
-          for(const s of affected){
-            s.categories = s.categories.filter(c=>c!==cat);
-            await Store.saveSong(s);
+      if(typeof window.confirmAndTrashFolder === 'function'){
+        window.confirmAndTrashFolder(cat, ()=> render());
+      } else {
+        showConfirmModal({
+          title: 'Move Folder to Trash?',
+          message: `Move folder "${cat}" to Trash? Songs inside won't be deleted.`,
+          confirmText: 'Continue',
+          danger: true,
+          onConfirm: ()=>{
+            setTimeout(()=>{
+              showConfirmModal({
+                title: 'Confirm Move to Trash',
+                message: `Are you sure you want to move "${cat}" to the Trash Bin?`,
+                confirmText: 'Move to Trash',
+                danger: true,
+                onConfirm: async ()=>{
+                  const affected = state.songs.filter(s=>(s.categories||[]).includes(cat));
+                  const trashId = await moveToTrash('folder', { name: cat, songIds: affected.map(s=>s.id) });
+                  state.categories = state.categories.filter(c=>c!==cat);
+                  await Store.saveCategories(state.categories);
+                  for(const s of affected){ s.categories = s.categories.filter(c=>c!==cat); await Store.saveSong(s); }
+                  if(state.filterCat===cat) state.filterCat = 'All';
+                  render();
+                  showToast(`Moved folder "${cat}" to trash`, { undo: async ()=>{ if(trashId){ await restoreFromTrash(trashId); render(); } } });
+                }
+              });
+            }, 60);
           }
-          if(state.filterCat===cat) state.filterCat = 'All';
-          showToast('Folder deleted from database');
-          render();
-        }
-      });
+        });
+      }
     };
   });
   // (2026-07-13) wire mass parts & folder sorting with database persistence; prev: basic
@@ -13355,6 +13844,13 @@ function subscribeRealtimeSync(){
       if(state.listEditMode){
         state.listEditMode = false;
         state.checkedSongIds = [];
+        renderListView();
+        return true;
+      }
+      // (2026-07-13) return from selected artist to Artists list on back; prev: none
+      if(state.libraryMode === 'personal' && state.filterArtist){
+        state.filterArtist = null;
+        state.filterCat = 'Artists';
         renderListView();
         return true;
       }

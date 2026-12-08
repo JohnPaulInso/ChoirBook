@@ -2000,6 +2000,19 @@ body.theme-light .dropdown-item:active {
   height: 16px;
   opacity: 0.85;
 }
+/* (2026-07-13) transpose offset chip in Edit & Copy panel; prev: none */
+.editor-transpose-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--chord-dim);
+  color: var(--chord);
+  border: 1px solid rgba(255, 210, 63, 0.35);
+  letter-spacing: 0.2px;
+}
 /* (2026-07-13) PPT export thumbnail preview modal; prev: none */
 .ppt-export-backdrop {
   position: fixed;

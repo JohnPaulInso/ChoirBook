@@ -1,6 +1,6 @@
 // (2026-07-13) bump sw shell cache to v49; prev: v48
-// (2026-07-13) bump cache to v149 for NEWER LOGO icons; prev: v148
-const CACHE_NAME = 'songbook-shell-v149';
+// (2026-07-13) bump cache to v158 for Personal Songs Artists browser; prev: v157
+const CACHE_NAME = 'songbook-shell-v158';
 const SHELL_FILES = [
   './index.html',
   './css/style.css',
@@ -12,6 +12,7 @@ const SHELL_FILES = [
   './icons/icon-512.png',
   './MASS%20SONGS%20BOGO%20-%20JPI.gsma',
   './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma',
+  './PERSONAL%20SONGS%20-%20JPI.gsma',
   './audio/piano/A2.mp3',
   './audio/piano/A3.mp3',
   './audio/piano/A4.mp3',
