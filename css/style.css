@@ -2268,3 +2268,130 @@ body.theme-light .ptr-spinner {
 .list-wrap.anim-slide-in-right {
   animation: artistDrillInRight 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+/* (2026-07-13) arrangement cue chips inside chord & lyric lines; prev: plain text */
+.arr-cue-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin: 0 3px;
+  border-radius: 6px;
+  font-family: 'Manrope', 'Roboto', sans-serif;
+  font-size: 0.68em;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  line-height: 1.35;
+  vertical-align: middle;
+  text-transform: uppercase;
+  white-space: nowrap;
+  user-select: none;
+}
+.arr-cue-chip.cue-main { background: rgba(96, 165, 250, 0.18); color: #60a5fa; border: 1px solid rgba(96, 165, 250, 0.38); }
+.arr-cue-chip.cue-rise { background: rgba(74, 222, 128, 0.18); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.38); }
+.arr-cue-chip.cue-down { background: rgba(251, 191, 36, 0.18); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.38); }
+.arr-cue-chip.cue-end  { background: rgba(248, 113, 113, 0.18); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.38); }
+
+/* (2026-07-13) offset sticky piano tray right of docked viewer sidebar & desktop split; prev: overlapped */
+@media (min-width: 768px) and (min-height: 500px) and (orientation: landscape) {
+  .viewer-body:has(.viewer-sidebar:not(.collapsed)) ~ .sticky-piano-tray,
+  body.has-viewer-sidebar-open .sticky-piano-tray {
+    left: 268px !important;
+  }
+}
+.sticky-tray-split {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  width: 100%;
+}
+.sticky-tray-split-left {
+  flex: 1 1 48%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.sticky-tray-split-right {
+  flex: 1 1 52%;
+  min-width: 300px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.sticky-tray-split:not(.is-chords-mode) .sticky-tray-split-left {
+  display: none;
+}
+.sticky-tray-split:not(.is-chords-mode) .sticky-tray-split-right {
+  flex: 1 1 100%;
+  min-width: 0;
+  border-left: none;
+  padding-left: 0;
+}
+@media (max-width: 920px) {
+  .sticky-tray-split.is-chords-mode .sticky-tray-split-right { display: none !important; }
+}
+
+/* (2026-07-13) synchronized yellow chord highlight + hidden > editor overlay; prev: plain textarea */
+.chord-editor-shell {
+  position: relative;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--bg-elev2);
+  border: 1.5px solid var(--line);
+  overflow: hidden;
+}
+.chord-editor-shell:focus-within {
+  border-color: var(--accent);
+}
+.chord-editor-backdrop,
+.chord-editor-shell textarea#f-body {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13.5px;
+  line-height: 1.55;
+  padding: 12px 14px;
+  margin: 0;
+  width: 100%;
+  min-height: 580px;
+  height: 68vh;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  tab-size: 4;
+  letter-spacing: normal;
+}
+.chord-editor-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--text);
+  z-index: 1;
+}
+.chord-editor-shell textarea#f-body {
+  position: relative;
+  z-index: 2;
+  background: transparent !important;
+  border: none !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--text);
+  resize: vertical;
+  outline: none;
+}
+.chord-editor-shell textarea#f-body::selection {
+  background: rgba(92, 162, 240, 0.32);
+}
+.ced-chord-line {
+  color: var(--chord);
+  font-weight: 700;
+}
+.ced-hidden-gt {
+  color: transparent;
+  opacity: 0;
+}
+.ced-visible-gt {
+  color: var(--accent);
+  opacity: 0.75;
+}

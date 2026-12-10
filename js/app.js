@@ -250,12 +250,15 @@ function normalizeBodyChordLines(body){
     // (2026-07-13) require colon or symbol for All in body lines; prev: matched any all
     if(/^(?:[\u2669\u211fR]\s*)?(?:Response|People)\b\s*:?\s*|^(?:[\u2669\u211fR]\s*)?All\s*:\s*|^[\u2669\u211fR]\s*All\b\s*:?\s*/i.test(trimmed)) return line;
     if(trimmed.startsWith('<>')) return line;
-    if(line.startsWith('>')){
-      const stripped = line.slice(1).trim();
+    // (2026-07-13) support leading spaces before > chord prefix; prev: line.startsWith('>')
+    const gtMatch = line.match(/^(\s*)>/);
+    if(gtMatch){
+      const afterGt = line.slice(gtMatch[0].length);
+      const stripped = afterGt.trim();
       if(stripped.startsWith('<>') || isMelodyNoteLine(stripped)) return stripped;
-      const strippedNoBrackets = line.slice(1).replace(/[<>]/g, '');
+      const strippedNoBrackets = afterGt.replace(/[<>]/g, '');
       if(isMelodyNoteLine(strippedNoBrackets)) return strippedNoBrackets;
-      return '>' + strippedNoBrackets;
+      return '>' + gtMatch[1] + strippedNoBrackets;
     }
     if(trimmed.startsWith('<>') || isMelodyNoteLine(line)) return line.replace(/^>\s?/, '');
     if(line.includes('<') || line.includes('>')){
@@ -292,9 +295,10 @@ function extractChordsFromBody(body){
   const chords = [];
   const lines = normalized.split(/\r?\n/);
   for(const line of lines){
+    // (2026-07-13) allow leading spaces before > in chord extraction; prev: line.startsWith('>')
     const trimmed = line.trim();
-    if(!trimmed || !line.startsWith('>')) continue;
-    const cleanLine = line.slice(1).trim();
+    if(!trimmed || !trimmed.startsWith('>')) continue;
+    const cleanLine = trimmed.slice(1).trim();
     if(!cleanLine || cleanLine.startsWith('<>')) continue;
     const tokens = cleanLine.split(/\s+/);
     for(const tok of tokens){
@@ -700,13 +704,15 @@ function renderMelodyStaffLine(line){
 function classifyLine(line){
   const trimmed = line.trim();
   if(trimmed==='') return 'blank';
-  if(trimmed.startsWith('<>') || line.replace(/^>\s*/, '').trim().startsWith('<>')) return 'melody';
+  // (2026-07-13) handle leading spaces before > melody check; prev: ^>
+  if(trimmed.startsWith('<>') || line.replace(/^\s*>\s*/, '').trim().startsWith('<>')) return 'melody';
   if(/^[=\-_]{4,}$/.test(trimmed)) return 'divider';
   if(/^([\u27a4>]\s*)?(Priest|Presider|Celebrant)(\/Reader)?\b\s*:?\s*/i.test(trimmed)) return 'priest';
   // (2026-07-13) require colon or symbol for All in classifyLine; prev: any all word
   if(/^(?:[\u2669\u211fR]\s*)?(?:Response|People)\b\s*:?\s*|^(?:[\u2669\u211fR]\s*)?All\s*:\s*|^[\u2669\u211fR]\s*All\b\s*:?\s*/i.test(trimmed)) return 'response';
   if(isMelodyNoteLine(line)) return 'melody';
-  if(line.startsWith('>')) return 'chord';
+  // (2026-07-13) detect > chord lines with leading spaces; prev: line.startsWith('>')
+  if(trimmed.startsWith('>')) return 'chord';
   if(/^\[.+\]$/.test(trimmed) || /^\(.+\)$/.test(trimmed)) return 'section';
   // (2026-07-13) detect Koro/Kuro, Roman numerals I-X & verse markers; prev: English only
   if(/^(Intro|Introduction|Verse|Chorus|Cho|Koro|Kuro|Coro|Refrain|Ref|Bridge|Outro|Pre-?Chorus|Post-?Chorus|Interlude|Instrumental|Ending|Coda|Tag|Finale|Stanza|Estropa|Berso|Tugon|Tubag|Antiphon|Antipona|Repeat\s+(?:Chorus|Koro|Kuro|Refrain))[\s.:\-0-9IVX]*$/i.test(trimmed)) return 'section';
@@ -808,33 +814,73 @@ function cleanSongTitleForDisplay(title){
 }
 
 // (2026-07-13) strip bracket wrappers in chord lines; prev: > prefix only
+// (2026-07-13) arrangement cue chip detection & stripping helpers; prev: raw text
+const ARR_CUE_RE = /\(\s*(Main\s*[A-D]|Rise\s*Up|Rise\s*Down|Build\s*Up|Slow\s*Down|Fill(?:\s*\d+)?|End(?:ing)?|Rit\.?)\s*\)|\b(Main\s*[A-D]|Rise\s*Up|Rise\s*Down|Build\s*Up|Slow\s*Down|Fill(?:\s*\d+)?|End(?:ing)?)\b/gi;
+function getArrCueClass(label){
+  const l = String(label || '').toLowerCase();
+  if(/rise\s*up|build\s*up|fill/.test(l)) return 'cue-rise';
+  if(/rise\s*down|slow\s*down|rit/.test(l)) return 'cue-down';
+  if(/^end/.test(l)) return 'cue-end';
+  return 'cue-main';
+}
+function renderArrCueChip(label){
+  const clean = String(label || '').replace(/\s+/g, ' ').trim();
+  return `<span class="arr-cue-chip ${getArrCueClass(clean)}">${escapeHtml(clean)}</span>`;
+}
+function stripArrangementCues(str){
+  if(!str) return '';
+  return String(str).replace(ARR_CUE_RE, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;!?])/g, '$1').trimEnd();
+}
+function renderLyricWithCues(line){
+  if(!line) return '';
+  ARR_CUE_RE.lastIndex = 0;
+  let last = 0, out = '', m;
+  while((m = ARR_CUE_RE.exec(line))){
+    out += escapeHtml(line.slice(last, m.index));
+    out += renderArrCueChip(m[1] || m[2]);
+    last = m.index + m[0].length;
+  }
+  out += escapeHtml(line.slice(last));
+  return out;
+}
+// (2026-07-13) support leading spaces before > & inline cue chips; prev: ^> only
 function renderChordLine(line){
   const cleanedLine = line
-    .replace(/^> (?=\S)/, '')
-    .replace(/^>/, '')
+    .replace(/^(\s*)> (?=\S)/, '$1')
+    .replace(/^(\s*)>/, '$1')
     .replace(/^[ \t]*<|[>][ \t]*$/g, m => ' '.repeat(m.length))
     .replace(/<([^>]+)>/g, (m, inner) => ' ' + inner + ' ')
     .replace(/[<>]/g, ' ');
-  const re = /(\S+)/g;
-  let last = 0, out = '';
-  let m;
-  while((m = re.exec(cleanedLine))){
-    out += escapeHtml(cleanedLine.slice(last, m.index));
-    const tok = m[1];
-    const clean = tok.replace(/^[>(<]+|[.)>]+$/g, '');
-    if(CHORD_RE.test(clean)){
-      out += `<span class="chord-tok" data-chord="${escapeHtml(clean)}">${escapeHtml(clean)}</span>`;
-    } else if(clean !== '-' && clean.includes('-') && clean.split('-').filter(Boolean).every(p=>CHORD_RE.test(p))){
-      out += tok.split('-').map(p=>{
-        const cp = p.replace(/^[>(<]+|[.)>]+$/g, '');
-        return CHORD_RE.test(cp) ? `<span class="chord-tok" data-chord="${escapeHtml(cp)}">${escapeHtml(cp)}</span>` : escapeHtml(cp);
-      }).join('-');
-    } else {
-      out += `<span style="color:var(--chord);font-weight:700;">${escapeHtml(clean)}</span>`;
+  const renderSegment = (seg) => {
+    const re = /(\S+)/g;
+    let last = 0, out = '', m;
+    while((m = re.exec(seg))){
+      out += escapeHtml(seg.slice(last, m.index));
+      const tok = m[1];
+      const clean = tok.replace(/^[>(<]+|[.)>]+$/g, '');
+      if(CHORD_RE.test(clean)){
+        out += `<span class="chord-tok" data-chord="${escapeHtml(clean)}">${escapeHtml(clean)}</span>`;
+      } else if(clean !== '-' && clean.includes('-') && clean.split('-').filter(Boolean).every(p=>CHORD_RE.test(p))){
+        out += tok.split('-').map(p=>{
+          const cp = p.replace(/^[>(<]+|[.)>]+$/g, '');
+          return CHORD_RE.test(cp) ? `<span class="chord-tok" data-chord="${escapeHtml(cp)}">${escapeHtml(cp)}</span>` : escapeHtml(cp);
+        }).join('-');
+      } else {
+        out += `<span style="color:var(--chord);font-weight:700;">${escapeHtml(clean)}</span>`;
+      }
+      last = m.index + tok.length;
     }
-    last = m.index + tok.length;
+    out += escapeHtml(seg.slice(last));
+    return out;
+  };
+  ARR_CUE_RE.lastIndex = 0;
+  let last = 0, out = '', cm;
+  while((cm = ARR_CUE_RE.exec(cleanedLine))){
+    out += renderSegment(cleanedLine.slice(last, cm.index));
+    out += renderArrCueChip(cm[1] || cm[2]);
+    last = cm.index + cm[0].length;
   }
-  out += escapeHtml(cleanedLine.slice(last));
+  out += renderSegment(cleanedLine.slice(last));
   return out;
 }
 /* Renders lines like "<G D Em C>" or "> G D Em C" — every chord inside the
@@ -1489,9 +1535,11 @@ function playPianoNote(noteIdx, volumeBoost = 1){
       src.buffer = sampleBuf;
       src.playbackRate.value = Math.pow(2, (noteIdx - best.semi) / 12);
       // (2026-07-13) tighter sustain & clean gain on piano samples; prev: 3s & 1.65x
+      // (2026-07-13) 4ms fade-in ramp to prevent sample start click; prev: instant peak
       const peak = 1.15 * Math.min(boost, 1.35);
       const g = pianoAudioCtx.createGain();
-      g.gain.setValueAtTime(peak, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.004);
       g.gain.setValueAtTime(peak, now + 0.35);
       g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
       src.connect(g);
@@ -1580,17 +1628,26 @@ function bakeChordAudioBuffer(chordStr){
   const out = outBuf.getChannelData(0);
   const scale = 1.0 / Math.max(1, sources.length);
 
+  // (2026-07-13) 6ms cosine fade-in + 4ms roll stagger eliminates chord tick; prev: abrupt start
+  const fadeInLen = Math.max(1, Math.floor(sr * 0.006));
+  const staggerStep = Math.floor(sr * 0.004);
   for(let s = 0; s < sources.length; s++){
     const src = sources[s];
     const d = src.data;
     const dLen = d.length - 1;
     let pos = src.start;
     const step = src.rate;
-    for(let i = 0; i < totalLen; i++){
+    const delay = s * staggerStep;
+    for(let i = delay; i < totalLen; i++){
       const idx = pos | 0;
       if(idx >= dLen) break;
       const frac = pos - idx;
-      out[i] += (d[idx] + (d[idx + 1] - d[idx]) * frac) * scale;
+      let sampleVal = (d[idx] + (d[idx + 1] - d[idx]) * frac) * scale;
+      const localI = i - delay;
+      if(localI < fadeInLen){
+        sampleVal *= 0.5 * (1 - Math.cos(Math.PI * localI / fadeInLen));
+      }
+      out[i] += sampleVal;
       pos += step;
     }
   }
@@ -1606,7 +1663,7 @@ function bakeChordAudioBuffer(chordStr){
     if(av > peak) peak = av;
   }
   if(peak > 0.01){
-    const norm = Math.min(2.2, 0.88 / peak);
+    const norm = Math.min(2.0, 0.82 / peak);
     for(let i = 0; i < totalLen; i++) out[i] *= norm;
   }
   pianoChordBufferCache[chordStr] = outBuf;
@@ -4135,18 +4192,20 @@ function isSongExcluded(s, scopeKey){
   const key = scopeKey || getActiveScopeKey();
   return Array.isArray(s.excludedFolders) && s.excludedFolders.includes(key);
 }
-async function toggleSongIncludeExclude(id){
+// (2026-07-13) instant optimistic exclude/include with silent bg sync; prev: awaited Firestore
+function toggleSongIncludeExclude(id){
   const song = state.songs.find(s=>s.id===id);
   if(!song) return;
   if(!Array.isArray(song.excludedFolders)) song.excludedFolders = [];
   const key = getActiveScopeKey();
   const idx = song.excludedFolders.indexOf(key);
+  const nowExcluded = idx < 0;
   if(idx >= 0){
     song.excludedFolders.splice(idx, 1);
   } else {
     song.excludedFolders.push(key);
   }
-  await Store.saveSong(song);
+  LocalAdapter.save('song:' + song.id, song);
   const lw = document.getElementById('list-wrap');
   if(lw){
     const prevTop = lw.scrollTop;
@@ -4156,6 +4215,14 @@ async function toggleSongIncludeExclude(id){
   } else {
     renderListView();
   }
+  // (2026-07-13) show toast with undo on song include/exclude; prev: silent
+  const scopeLabel = state.filterMassPart || state.filterCat || 'All';
+  const songTitle = cleanSongTitleForDisplay(song.title);
+  showToast(
+    nowExcluded ? `Excluded "${songTitle}" from ${scopeLabel}` : `Included "${songTitle}" in ${scopeLabel}`,
+    { undo: ()=>{ toggleSongIncludeExclude(id); } }
+  );
+  Store.saveSong(song).catch(err => console.warn('Background exclude sync:', err));
 }
 
 // (2026-07-13) toggle song checkmark for batch folder assignment; prev: exclude toggle
@@ -5873,9 +5940,10 @@ function renderStickyPianoHtml(song){
     <div class="sticky-piano-tray ${state.showStickyPiano ? 'is-visible' : ''}" id="sticky-piano-tray">
       <div class="sticky-piano-header">
         <div class="sticky-piano-title-wrap" style="flex-wrap:wrap;">
+          <!-- (2026-07-13) swap toggle so Chord Player is left & Piano is right; prev: Piano left -->
           <div class="sticky-tray-mode-group" id="sticky-tray-mode-group">
-            <button type="button" class="sticky-tray-mode-btn ${state.stickyTrayMode!=='chords'?'is-active':''}" data-tray-mode="piano">Piano (A3&ndash;G5)</button>
             <button type="button" class="sticky-tray-mode-btn ${state.stickyTrayMode==='chords'?'is-active':''}" data-tray-mode="chords">Chord Player</button>
+            <button type="button" class="sticky-tray-mode-btn ${state.stickyTrayMode!=='chords'?'is-active':''}" data-tray-mode="piano">Piano (A3&ndash;G5)</button>
           </div>
           <!-- Chord player sub-controls -->
           <div class="chord-sub-controls" id="chord-sub-controls" style="display:${state.stickyTrayMode==='chords'?'inline-flex':'none'};">
@@ -5889,25 +5957,32 @@ function renderStickyPianoHtml(song){
         </div>
         <button type="button" class="icon-btn sticky-piano-close-btn" id="btn-close-sticky-piano" title="Close">&times;</button>
       </div>
-      <div class="sticky-piano-keyboard" id="sticky-piano-keyboard" style="display:${state.stickyTrayMode==='chords'?'none':'flex'};">
-        ${whiteKeys.map(k=>`<button type="button" class="sticky-piano-key white-key" data-sticky-note="${k.idx}" data-note-label="${k.label}"><span>${k.name}</span></button>`).join('')}
-        ${blackKeys.map(k=>`<button type="button" class="sticky-piano-key black-key" data-sticky-note="${k.idx}" data-note-label="${k.label}" style="left:${k.left};"><span>${k.name}</span></button>`).join('')}
-      </div>
-      <!-- Follow-song step player bar -->
-      <div class="chord-follow-bar" id="chord-follow-bar" style="display:${(state.stickyTrayMode==='chords' && state.chordPlayerView!=='pads')?'flex':'none'};">
-        <button type="button" class="chord-follow-util-btn" id="chord-follow-prev" title="Previous chord">&#8592;</button>
-        <button type="button" class="chord-follow-cur-btn" id="chord-follow-current" title="Play current chord (tap as many beats as needed)">
-          <span class="chord-follow-next-lbl">CURRENT</span>
-          <span class="chord-follow-next-chord" id="chord-follow-cur-label">&mdash;</span>
-        </button>
-        <button type="button" class="chord-follow-next-btn" id="chord-follow-next" title="Advance and play next chord">
-          <span class="chord-follow-next-lbl">NEXT &#8594;</span>
-          <span class="chord-follow-next-chord" id="chord-follow-next-label">&mdash;</span>
-        </button>
-        <div class="chord-follow-queue" id="chord-follow-queue"></div>
-      </div>
-      <div class="chord-player-pads" id="chord-player-pads" style="display:${(state.stickyTrayMode==='chords' && state.chordPlayerView==='pads')?'flex':'none'};">
-        ${renderChordPlayerPadsHtml(song)}
+      <!-- (2026-07-13) desktop side-by-side chord player + piano split; prev: stacked single -->
+      <div class="sticky-tray-split ${state.stickyTrayMode==='chords'?'is-chords-mode':''}" id="sticky-tray-split">
+        <div class="sticky-tray-split-left" id="sticky-tray-split-left">
+          <!-- Follow-song step player bar -->
+          <div class="chord-follow-bar" id="chord-follow-bar" style="display:${(state.stickyTrayMode==='chords' && state.chordPlayerView!=='pads')?'flex':'none'};">
+            <button type="button" class="chord-follow-util-btn" id="chord-follow-prev" title="Previous chord">&#8592;</button>
+            <button type="button" class="chord-follow-cur-btn" id="chord-follow-current" title="Play current chord (tap as many beats as needed)">
+              <span class="chord-follow-next-lbl">CURRENT</span>
+              <span class="chord-follow-next-chord" id="chord-follow-cur-label">&mdash;</span>
+            </button>
+            <button type="button" class="chord-follow-next-btn" id="chord-follow-next" title="Advance and play next chord">
+              <span class="chord-follow-next-lbl">NEXT &#8594;</span>
+              <span class="chord-follow-next-chord" id="chord-follow-next-label">&mdash;</span>
+            </button>
+            <div class="chord-follow-queue" id="chord-follow-queue"></div>
+          </div>
+          <div class="chord-player-pads" id="chord-player-pads" style="display:${(state.stickyTrayMode==='chords' && state.chordPlayerView==='pads')?'flex':'none'};">
+            ${renderChordPlayerPadsHtml(song)}
+          </div>
+        </div>
+        <div class="sticky-tray-split-right" id="sticky-tray-split-right">
+          <div class="sticky-piano-keyboard" id="sticky-piano-keyboard" style="display:flex;">
+            ${whiteKeys.map(k=>`<button type="button" class="sticky-piano-key white-key" data-sticky-note="${k.idx}" data-note-label="${k.label}"><span>${k.name}</span></button>`).join('')}
+            ${blackKeys.map(k=>`<button type="button" class="sticky-piano-key black-key" data-sticky-note="${k.idx}" data-note-label="${k.label}" style="left:${k.left};"><span>${k.name}</span></button>`).join('')}
+          </div>
+        </div>
       </div>
     </div>`;
 }
@@ -6560,8 +6635,9 @@ function renderSongSheetContent(s, isPeek){
         renderedLines.push(`<div>&nbsp;</div>`);
       }
     } else {
-      const cleanLyric = isLyricsMode ? line.replace(/<[^>]+>/g, '') : line;
-      renderedLines.push(`<div class="lyric-line">${escapeHtml(cleanLyric)}</div>`);
+      // (2026-07-13) show cue chips in chords mode, strip in lyrics mode; prev: plain text
+      const lyricHtml = isLyricsMode ? escapeHtml(stripArrangementCues(line.replace(/<[^>]+>/g, ''))) : renderLyricWithCues(line);
+      renderedLines.push(`<div class="lyric-line">${lyricHtml}</div>`);
     }
   }
   const lines = renderedLines.join('');
@@ -6721,7 +6797,8 @@ function buildPptSlides(song, linesPerSlide){
       const t = (r.text || '').trim();
       if(t) slides.push({ section: currentSection || r.role, lines: [t] });
     } else {
-      const clean = line.replace(/<[^>]+>/g, '').trim();
+      // (2026-07-13) strip arrangement cues from PPT slides; prev: kept raw cues
+      const clean = stripArrangementCues(line.replace(/<[^>]+>/g, '')).trim();
       if(!clean) continue;
       group.push(clean);
       if(group.length >= maxLines) flushGroup();
@@ -6862,6 +6939,43 @@ function getPptZoomPercent(song, linesCount){
   return (!isNaN(val) && val >= 40 && val <= 150) ? val : getDefaultPptZoom(key);
 }
 
+// (2026-07-13) auto-reset PPT slide to 0 after 6h or new day; prev: stuck on last slide
+const PPT_SLIDE_STALE_MS = 6 * 60 * 60 * 1000;
+function isPptSlideFresh(ts){
+  if(typeof ts !== 'number' || ts <= 0) return false;
+  const now = Date.now();
+  if((now - ts) > PPT_SLIDE_STALE_MS) return false;
+  return new Date(ts).toDateString() === new Date(now).toDateString();
+}
+function savePptSlidePosition(song, idx){
+  if(!song) return;
+  const now = Date.now();
+  const safeIdx = Math.max(0, Number(idx) || 0);
+  song.pptSlideIndex = safeIdx;
+  song.pptSlideUpdatedAt = now;
+  try{
+    const map = JSON.parse(localStorage.getItem('ui:pptSlidePositions') || '{}') || {};
+    map[song.id] = { slide: safeIdx, ts: now };
+    localStorage.setItem('ui:pptSlidePositions', JSON.stringify(map));
+    localStorage.setItem('ui:pptLastUsedAt', String(now));
+  }catch(e){}
+}
+function getFreshPptSlideIndex(song){
+  if(!song) return 0;
+  try{
+    const map = JSON.parse(localStorage.getItem('ui:pptSlidePositions') || '{}') || {};
+    const entry = map[song.id];
+    if(entry && typeof entry === 'object' && typeof entry.slide === 'number' && isPptSlideFresh(entry.ts)){
+      return Math.max(0, entry.slide);
+    }
+  }catch(e){}
+  if(typeof song.pptSlideIndex === 'number' && song.pptSlideIndex >= 0 && isPptSlideFresh(song.pptSlideUpdatedAt)){
+    return song.pptSlideIndex;
+  }
+  song.pptSlideIndex = 0;
+  return 0;
+}
+
 function renderPptOverlayHtml(song){
   if(state.viewerDisplayMode !== 'ppt' || !song) return '';
   const linesCount = Math.max(1, Math.min(4, parseInt(state.pptLinesPerSlide || 2, 10) || 2));
@@ -6934,6 +7048,8 @@ function renderPptOverlayHtml(song){
         ${anchors.map(a => `<button type="button" class="ppt-section-pill ${a.label === sectionText ? 'is-active' : ''}" data-ppt-slide-idx="${a.index}">${escapeHtml(a.label)}</button>`).join('')}
       </div>
       <!-- Swipeable PPT lyric stage -->
+      <!-- (2026-07-13) horizontal song-swipe feedback pill in PPT; prev: none -->
+      <div id="ppt-song-swipe-pill" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:40;padding:7px 14px;border-radius:999px;background:rgba(17,19,24,0.88);border:1.5px solid rgba(255,255,255,0.22);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:0.2px;white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:border-color 140ms,color 140ms,background 140ms;"></div>
       <div class="ppt-slide-stage" id="ppt-slide-stage">
         <div class="ppt-slide-content" id="ppt-slide-content">
           ${slide.lines.map(l => `<div class="ppt-lyric-line">${escapeHtml(String(l).toUpperCase())}</div>`).join('')}
@@ -7108,7 +7224,7 @@ function wirePptOverlayEvents(song){
   const syncSlideView = (shouldPersist = false)=>{
     if(state.pptSlideIndex < 0) state.pptSlideIndex = 0;
     if(state.pptSlideIndex >= slides.length) state.pptSlideIndex = slides.length - 1;
-    song.pptSlideIndex = state.pptSlideIndex;
+    savePptSlidePosition(song, state.pptSlideIndex);
     // (2026-07-13) save lines per device for this song; prev: global field
     setSongPptLines(song, state.pptLinesPerSlide);
     const slide = slides[state.pptSlideIndex];
@@ -7188,12 +7304,7 @@ function wirePptOverlayEvents(song){
   };
 
   const exitPpt = ()=>{
-    song.pptSlideIndex = state.pptSlideIndex;
-    try{
-      const map = JSON.parse(localStorage.getItem('ui:pptSlidePositions') || '{}') || {};
-      map[song.id] = state.pptSlideIndex;
-      localStorage.setItem('ui:pptSlidePositions', JSON.stringify(map));
-    }catch(e){}
+    savePptSlidePosition(song, state.pptSlideIndex);
     // (2026-07-13) persist per-device lines on exit/switch; prev: shared field
     setSongPptLines(song, state.pptLinesPerSlide);
     // (2026-07-13) persist Psalm mini slide index on exit; prev: unsynced
@@ -7254,13 +7365,14 @@ function wirePptOverlayEvents(song){
   // (2026-07-13) support target slide on PPT song switch; prev: targetSong only
   const switchPptSong = (targetSong, targetSlide = 0)=>{
     if(!targetSong) return;
-    song.pptSlideIndex = state.pptSlideIndex;
+    savePptSlidePosition(song, state.pptSlideIndex);
     // (2026-07-13) persist per-device lines on exit/switch; prev: shared field
     setSongPptLines(song, state.pptLinesPerSlide);
     persistSongPptState(true);
     state.pptSectionsOpen = false;
     state.pptKeepOpenOnSwitch = true;
-    state.pptSlideIndex = targetSlide >= 0 ? targetSlide : 0;
+    state.pptPendingSlideTarget = targetSlide >= 0 ? targetSlide : 0;
+    state.pptSlideIndex = state.pptPendingSlideTarget;
     state.currentId = targetSong.id;
     state.cueKeyIdx = null;
     renderViewer();
@@ -7410,11 +7522,22 @@ function wirePptOverlayEvents(song){
     const h = overlay.clientHeight || window.innerHeight || 500;
     return Math.min(230, Math.max(145, Math.round(h * 0.42)));
   };
+  // (2026-07-13) deliberate long horizontal swipe switches songs in folder; prev: 35px edge only
+  const pptSongSwipePill = document.getElementById('ppt-song-swipe-pill');
+  const getPptSongSwipeThreshold = ()=>{
+    const span = state.pptVisuallyRotated ? (overlay.clientHeight || window.innerHeight || 600) : (overlay.clientWidth || window.innerWidth || 600);
+    return Math.max(150, Math.round(span * 0.36));
+  };
+  const hidePptSongSwipeVisual = ()=>{
+    if(pptSongSwipePill) pptSongSwipePill.style.display = 'none';
+    if(pptInnerEl && !isDismissExiting){
+      pptInnerEl.style.transition = 'transform 180ms ease-out, opacity 180ms ease-out';
+      pptInnerEl.style.transform = '';
+      pptInnerEl.style.opacity = '';
+    }
+  };
   const resetPptDismissVisual = ()=>{
-    if(!pptInnerEl) return;
-    pptInnerEl.style.transition = 'transform 180ms ease-out, opacity 180ms ease-out';
-    pptInnerEl.style.transform = '';
-    pptInnerEl.style.opacity = '';
+    hidePptSongSwipeVisual();
   };
 
   overlay.addEventListener('touchmove', (e)=>{
@@ -7442,6 +7565,27 @@ function wirePptOverlayEvents(song){
     if(!isVerticalDismiss && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6){
       deltaX = dx;
       if(e.cancelable) e.preventDefault();
+      const songThreshold = getPptSongSwipeThreshold();
+      const targetSong = dx < 0 ? nextSong : prevSong;
+      if(Math.abs(dx) >= 85 && targetSong){
+        const ready = Math.abs(dx) >= songThreshold;
+        if(pptSongSwipePill){
+          const dirLabel = dx < 0 ? 'Next' : 'Prev';
+          const title = cleanSongTitleForDisplay(targetSong.title);
+          pptSongSwipePill.textContent = ready
+            ? (dx < 0 ? ('Release: ' + title + ' →') : ('← Release: ' + title))
+            : ('Swipe further for ' + dirLabel + ': ' + title);
+          pptSongSwipePill.style.display = 'block';
+          pptSongSwipePill.style.borderColor = ready ? 'var(--accent)' : 'rgba(255,255,255,0.22)';
+          pptSongSwipePill.style.color = ready ? 'var(--accent)' : '#e5e7eb';
+        }
+        if(pptInnerEl){
+          pptInnerEl.style.transition = 'none';
+          pptInnerEl.style.transform = 'translate3d(' + Math.round(dx * 0.22) + 'px,0,0)';
+        }
+      } else if(pptSongSwipePill && pptSongSwipePill.style.display !== 'none'){
+        hidePptSongSwipeVisual();
+      }
     } else if(dy > 28 && dy > Math.abs(dx) * 1.8){
       isVerticalDismiss = true;
       if(e.cancelable) e.preventDefault();
@@ -7514,21 +7658,22 @@ function wirePptOverlayEvents(song){
       deltaX = 0;
       return;
     }
-    if(Math.abs(finalDx) > Math.abs(finalDy) && Math.abs(finalDx) >= 35){
+    const songSwipeThreshold = getPptSongSwipeThreshold();
+    hidePptSongSwipeVisual();
+    // (2026-07-13) long horizontal swipe changes song in folder; short swipe changes slide; prev: 35px
+    if(Math.abs(finalDx) >= songSwipeThreshold && Math.abs(finalDx) > Math.abs(finalDy) * 1.6){
       markSwiped();
-      // (2026-07-13) swipe left/right switches slides & songs in PPT; prev: slides only
+      if(finalDx < 0 && nextSong){
+        switchPptSong(nextSong, 0);
+      } else if(finalDx > 0 && prevSong){
+        switchPptSong(prevSong, 0);
+      }
+    } else if(Math.abs(finalDx) > Math.abs(finalDy) && Math.abs(finalDx) >= 40){
+      markSwiped();
       if(finalDx < 0){
-        if(state.pptSlideIndex < slides.length - 1){
-          goToSlide(state.pptSlideIndex + 1);
-        } else if(nextSong){
-          switchPptSong(nextSong, 0);
-        }
+        if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1);
       } else {
-        if(state.pptSlideIndex > 0){
-          goToSlide(state.pptSlideIndex - 1);
-        } else if(prevSong){
-          switchPptSong(prevSong, 0);
-        }
+        if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
       }
     }
     deltaX = 0;
@@ -7548,21 +7693,18 @@ function wirePptOverlayEvents(song){
     const rawMouseDy = e.clientY - mouseStartY;
     const dx = state.pptVisuallyRotated ? rawMouseDy : rawMouseDx;
     const dy = state.pptVisuallyRotated ? -rawMouseDx : rawMouseDy;
-    if(Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= 40){
+    const songSwipeThreshold = getPptSongSwipeThreshold();
+    // (2026-07-13) deliberate long pointer drag switches song; short drag switches slide; prev: 40px edge
+    if(Math.abs(dx) >= songSwipeThreshold && Math.abs(dx) > Math.abs(dy) * 1.6){
       markSwiped();
-      // (2026-07-13) pointer drag switches slides and songs in PPT; prev: slides only
+      if(dx < 0 && nextSong) switchPptSong(nextSong, 0);
+      else if(dx > 0 && prevSong) switchPptSong(prevSong, 0);
+    } else if(Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= 40){
+      markSwiped();
       if(dx < 0){
-        if(state.pptSlideIndex < slides.length - 1){
-          goToSlide(state.pptSlideIndex + 1);
-        } else if(nextSong){
-          switchPptSong(nextSong, 0);
-        }
+        if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1);
       } else {
-        if(state.pptSlideIndex > 0){
-          goToSlide(state.pptSlideIndex - 1);
-        } else if(prevSong){
-          switchPptSong(prevSong, 0);
-        }
+        if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
       }
     }
   });
@@ -7700,10 +7842,14 @@ function renderViewer(){
       state.viewerDisplayMode = 'ppt';
       // (2026-07-13) load per-device saved lines on song switch; prev: shared field
       state.pptLinesPerSlide = getSongPptLines(song);
-      // (2026-07-13) default PPT slide index to visible Psalm slide; prev: song slide
-      state.pptSlideIndex = isPsalmSong(song)
-        ? ((typeof state.psalmMiniSlideIndex === 'number' && state.psalmMiniSlideIndex >= 0) ? state.psalmMiniSlideIndex : 0)
-        : ((typeof song.pptSlideIndex === 'number' && song.pptSlideIndex >= 0) ? song.pptSlideIndex : 0);
+      // (2026-07-13) honor pending slide target or fresh slide index; prev: stale saved slide
+      const pendingTarget = typeof state.pptPendingSlideTarget === 'number' ? state.pptPendingSlideTarget : -1;
+      state.pptPendingSlideTarget = -1;
+      state.pptSlideIndex = pendingTarget >= 0
+        ? pendingTarget
+        : (isPsalmSong(song)
+            ? ((typeof state.psalmMiniSlideIndex === 'number' && state.psalmMiniSlideIndex >= 0) ? state.psalmMiniSlideIndex : 0)
+            : getFreshPptSlideIndex(song));
     } else {
       state.viewerDisplayMode = 'chords';
       state.pptReturnMode = 'chords';
@@ -7779,7 +7925,8 @@ function renderViewer(){
           <div class="viewer-sidebar-title">
             <span style="color:${folderTheme.swatch};display:inline-flex;align-items:center;">${iconFolder()}</span>
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(folderTitle)}</span>
-            <span class="side-count" style="font-size:10.5px;padding:2px 7px;">${songList.length}</span>
+            <!-- (2026-07-13) count unique song IDs without multi-part duplicates; prev: songList.length -->
+            <span class="side-count" style="font-size:10.5px;padding:2px 7px;">${new Set(songList.map(x=>x.id)).size}</span>
           </div>
           <button class="icon-btn" id="btn-close-viewer-sidebar" title="Hide song list" style="width:28px;height:28px;padding:4px;">${iconClose()}</button>
         </div>
@@ -7860,6 +8007,11 @@ function renderViewer(){
   }
 
   // (2026-07-13) wire landscape folder song sidebar events; prev: none
+  // (2026-07-13) sync body.has-viewer-sidebar-open for sticky tray offset; prev: none
+  const syncViewerSidebarBodyClass = ()=>{
+    document.body.classList.toggle('has-viewer-sidebar-open', !state.viewerSidebarCollapsed && isTabletOrDesktopHorizontal());
+  };
+  syncViewerSidebarBodyClass();
   const toggleViewerSidebarBtn = document.getElementById('btn-toggle-viewer-sidebar');
   if(toggleViewerSidebarBtn){
     toggleViewerSidebarBtn.onclick = ()=>{
@@ -7870,6 +8022,7 @@ function renderViewer(){
         if(state.viewerSidebarCollapsed) vs.classList.add('collapsed');
         else vs.classList.remove('collapsed');
       }
+      syncViewerSidebarBodyClass();
     };
   }
 
@@ -7880,6 +8033,7 @@ function renderViewer(){
       try{ localStorage.setItem('cbp_viewer_sidebar_collapsed', 'true'); }catch(e){}
       const vs = document.getElementById('viewer-sidebar');
       if(vs) vs.classList.add('collapsed');
+      syncViewerSidebarBodyClass();
     };
   }
 
@@ -8325,33 +8479,63 @@ function renderViewer(){
   const wireChartChordClicks = ()=>{
     const chartContent = document.getElementById('chart-scroll-content');
     const chartToks = chartContent ? Array.from(chartContent.querySelectorAll('.chord-tok')) : [];
-    // (2026-07-13) play tapped chords in Piano mode too; diagram only when tray off; prev: chords only
+    // (2026-07-13) tap plays chord & long-press shows diagram in piano/chord mode; prev: tap only
     document.querySelectorAll('.chord-tok').forEach(el => {
+      let lpTimer = null;
+      let lpFired = false;
+      let startX = 0, startY = 0;
+      const cancelLp = ()=>{ if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; } };
       el.onpointerdown = (e)=>{
         const ch = el.dataset.chord;
         if(!ch) return;
-        if(state.showStickyPiano && state.stickyTrayMode === 'piano'){
+        lpFired = false;
+        startX = e.clientX || 0;
+        startY = e.clientY || 0;
+        const isPlayMode = state.showStickyPiano && (state.stickyTrayMode === 'piano' || (state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'));
+        if(isPlayMode){
           e.stopPropagation();
-          playPianoChord(ch);
-          const r = document.getElementById('sticky-piano-readout');
-          if(r) r.textContent = ch;
-          return;
-        }
-        if(state.showStickyPiano && state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'){
-          e.stopPropagation();
-          const idx = chartToks.indexOf(el);
-          if(idx >= 0 && typeof window._jumpChordFollowTo === 'function'){
-            window._jumpChordFollowTo(idx, true);
-          } else {
+          cancelLp();
+          lpTimer = setTimeout(()=>{
+            lpTimer = null;
+            lpFired = true;
+            state.modal = { type: 'chord', chord: ch };
+            renderViewer();
+          }, 380);
+          if(state.stickyTrayMode === 'piano'){
             playPianoChord(ch);
             const r = document.getElementById('sticky-piano-readout');
             if(r) r.textContent = ch;
+          } else {
+            const idx = chartToks.indexOf(el);
+            if(idx >= 0 && typeof window._jumpChordFollowTo === 'function'){
+              window._jumpChordFollowTo(idx, true);
+            } else {
+              playPianoChord(ch);
+              const r = document.getElementById('sticky-piano-readout');
+              if(r) r.textContent = ch;
+            }
           }
+        }
+      };
+      el.onpointermove = (e)=>{
+        if(lpTimer && (Math.abs((e.clientX||0)-startX) > 10 || Math.abs((e.clientY||0)-startY) > 10)) cancelLp();
+      };
+      el.onpointerup = cancelLp;
+      el.onpointercancel = cancelLp;
+      el.onpointerleave = cancelLp;
+      el.oncontextmenu = (e)=>{
+        if(state.showStickyPiano){
+          e.preventDefault();
+          e.stopPropagation();
+          cancelLp();
+          const ch = el.dataset.chord;
+          if(ch){ state.modal = { type: 'chord', chord: ch }; renderViewer(); }
         }
       };
       el.onclick = (e)=>{
         const ch = el.dataset.chord;
         if(!ch) return;
+        if(lpFired){ e.stopPropagation(); lpFired = false; return; }
         if(state.showStickyPiano && (state.stickyTrayMode === 'piano' || (state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'))){
           e.stopPropagation();
           return;
@@ -8505,14 +8689,17 @@ function renderViewer(){
   window._jumpChordFollowTo = jumpChordFollowTo;
   window._syncChordFollowUi = syncChordFollowUi;
 
+  // (2026-07-13) toggle split class so desktop shows piano + chord player; prev: hid kb
   const syncStickyTrayPanels = ()=>{
     const isChords = state.stickyTrayMode === 'chords';
     const isPads = state.chordPlayerView === 'pads';
+    const splitEl = document.getElementById('sticky-tray-split');
     const kb = document.getElementById('sticky-piano-keyboard');
     const cp = document.getElementById('chord-player-pads');
     const fb = document.getElementById('chord-follow-bar');
     const sub = document.getElementById('chord-sub-controls');
-    if(kb) kb.style.display = isChords ? 'none' : 'flex';
+    if(splitEl) splitEl.classList.toggle('is-chords-mode', isChords);
+    if(kb) kb.style.display = 'flex';
     if(sub) sub.style.display = isChords ? 'inline-flex' : 'none';
     if(fb) fb.style.display = (isChords && !isPads) ? 'flex' : 'none';
     if(cp) cp.style.display = (isChords && isPads) ? 'flex' : 'none';
@@ -8552,8 +8739,11 @@ function renderViewer(){
     b.onclick = (e)=>{ e.stopPropagation(); setStickyTrayMode(b.dataset.trayMode); };
   });
   // (2026-07-13) use single onpointerdown to prevent duplicate chord hits; prev: touch+mouse
+  // (2026-07-13) tap plays pad chord & long-press opens chord diagram; prev: tap only
   const wireChordPlayerPads = ()=>{
     document.querySelectorAll('.chord-player-pad[data-chord-pad]').forEach(pad => {
+      let lpTimer = null;
+      const cancelLp = ()=>{ if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; } };
       pad.onpointerdown = (e)=>{
         e.stopPropagation();
         if(e.cancelable) e.preventDefault();
@@ -8564,7 +8754,17 @@ function renderViewer(){
         const readout = document.getElementById('sticky-piano-readout');
         if(readout) readout.textContent = ch;
         playPianoChord(ch);
+        cancelLp();
+        lpTimer = setTimeout(()=>{
+          lpTimer = null;
+          state.modal = { type: 'chord', chord: ch };
+          renderViewer();
+        }, 420);
       };
+      pad.onpointerup = cancelLp;
+      pad.onpointercancel = cancelLp;
+      pad.onpointerleave = cancelLp;
+      pad.oncontextmenu = (e)=>{ e.preventDefault(); e.stopPropagation(); cancelLp(); const ch = pad.dataset.chordPad; if(ch){ state.modal = { type: 'chord', chord: ch }; renderViewer(); } };
     });
   };
   wireChordPlayerPads();
@@ -9357,8 +9557,19 @@ function renderEditor(){
           ${sectionNames.map(s=>`<button type="button" class="quick-chip section-chip" data-ins-section="${s}">${s}</button>`).join('')}
           <button type="button" class="quick-chip priest-chip" data-ins-section="Priest">Priest</button>
           <button type="button" class="quick-chip response-chip" data-ins-section="Response">Response</button>
+          <!-- (2026-07-13) quick-insert arrangement cue chips; prev: none -->
+          <button type="button" class="quick-chip" data-ins-cue="Main A" style="color:#60a5fa;border-color:rgba(96,165,250,0.4);">Main A</button>
+          <button type="button" class="quick-chip" data-ins-cue="Main B" style="color:#60a5fa;border-color:rgba(96,165,250,0.4);">Main B</button>
+          <button type="button" class="quick-chip" data-ins-cue="Rise Up" style="color:#4ade80;border-color:rgba(74,222,128,0.4);">Rise Up</button>
+          <button type="button" class="quick-chip" data-ins-cue="Rise Down" style="color:#fbbf24;border-color:rgba(251,191,36,0.4);">Rise Down</button>
+          <button type="button" class="quick-chip" data-ins-cue="Fill" style="color:#4ade80;border-color:rgba(74,222,128,0.4);">Fill</button>
+          <button type="button" class="quick-chip" data-ins-cue="End" style="color:#f87171;border-color:rgba(248,113,113,0.4);">End</button>
         </div>
-        <textarea id="f-body" placeholder="Put the chord line directly above its lyric line, e.g.&#10;G          C      G&#10;Amazing grace, how sweet the sound">${escapeHtml(editDisplayBody)}</textarea>
+        <!-- (2026-07-13) synchronized chord highlight & hidden > backdrop; prev: plain textarea -->
+        <div class="chord-editor-shell" id="chord-editor-shell">
+          <div class="chord-editor-backdrop" id="f-body-backdrop" aria-hidden="true"></div>
+          <textarea id="f-body" placeholder="Put the chord line directly above its lyric line, e.g.&#10;>  G          C      G&#10;Amazing grace, how sweet the sound">${escapeHtml(editDisplayBody)}</textarea>
+        </div>
         <div class="hint">Type <b>--</b> or <b>==</b> then space/enter for a divider. Wrap chords like <b>&gt; G D Em</b> for yellow inline chords.</div>
       </div>
       <!-- (2026-07-13) polished Export & Copy card with Copy/PNG/PDF/DOCX/PPT; prev: basic row -->
@@ -9557,6 +9768,92 @@ function renderEditor(){
   }
   // (2026-07-13) artist input is directly editable by default; prev: dropdown wiring
   const bodyEl = document.getElementById('f-body');
+  // (2026-07-13) sync yellow chord backdrop, hidden > & 2-step backspace reveal; prev: none
+  const bodyBackdrop = document.getElementById('f-body-backdrop');
+  let revealedGtLine = -1;
+  const getCaretLineInfo = ()=>{
+    const pos = bodyEl.selectionStart || 0;
+    const text = bodyEl.value || '';
+    const lineStart = text.lastIndexOf('\n', pos - 1) + 1;
+    const lineEndIdx = text.indexOf('\n', pos);
+    const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+    const lineIdx = text.slice(0, lineStart).split('\n').length - 1;
+    return { pos, lineStart, lineEnd, lineIdx, lineText: text.slice(lineStart, lineEnd) };
+  };
+  const renderChordEditorBackdrop = ()=>{
+    if(!bodyBackdrop) return;
+    const raw = bodyEl.value || '';
+    const lines = raw.split('\n');
+    const html = lines.map((ln, idx) => {
+      const m = ln.match(/^(\s*)(>)(.*)$/);
+      if(m){
+        const lead = m[1], rest = m[3];
+        const showGt = (idx === revealedGtLine);
+        const gtCls = showGt ? 'ced-visible-gt' : 'ced-hidden-gt';
+        return `<span class="ced-chord-line">${escapeHtml(lead)}<span class="${gtCls}">&gt;</span>${escapeHtml(rest)}</span>`;
+      }
+      return escapeHtml(ln);
+    }).join('\n') + '\n';
+    bodyBackdrop.innerHTML = html;
+    bodyBackdrop.scrollTop = bodyEl.scrollTop;
+    bodyBackdrop.scrollLeft = bodyEl.scrollLeft;
+  };
+  renderChordEditorBackdrop();
+  bodyEl.addEventListener('scroll', ()=>{
+    if(bodyBackdrop){
+      bodyBackdrop.scrollTop = bodyEl.scrollTop;
+      bodyBackdrop.scrollLeft = bodyEl.scrollLeft;
+    }
+  });
+  bodyEl.addEventListener('input', ()=>{
+    const info = getCaretLineInfo();
+    const m = info.lineText.match(/^(\s*)>(.*)$/);
+    if(m){
+      const afterGt = m[2];
+      // (2026-07-13) auto-hide > on 2+ spaces or chord typed directly after >; prev: 2+ spaces only
+      if(/^\s{2,}/.test(afterGt) || /^\s*\S/.test(afterGt)){
+        if(revealedGtLine === info.lineIdx) revealedGtLine = -1;
+      } else if(afterGt.length <= 1 && info.pos <= info.lineStart + m[1].length + 2){
+        revealedGtLine = info.lineIdx;
+      }
+    } else if(revealedGtLine === info.lineIdx){
+      revealedGtLine = -1;
+    }
+    renderChordEditorBackdrop();
+  });
+  bodyEl.addEventListener('keydown', (e)=>{
+    if(e.key === 'Backspace' && bodyEl.selectionStart === bodyEl.selectionEnd){
+      const info = getCaretLineInfo();
+      const m = info.lineText.match(/^(\s*)>(.*)$/);
+      if(m && revealedGtLine !== info.lineIdx){
+        const gtAbsPos = info.lineStart + m[1].length;
+        // (2026-07-13) only intercept backspace right after >; prev: intercepted chord chars
+        const afterGtStart = gtAbsPos + 1;
+        if(info.pos === afterGtStart){
+          e.preventDefault();
+          revealedGtLine = info.lineIdx;
+          bodyEl.setSelectionRange(afterGtStart, afterGtStart);
+          renderChordEditorBackdrop();
+        }
+      }
+    }
+  });
+  document.querySelectorAll('[data-ins-cue]').forEach(btn => {
+    btn.onclick = ()=>{
+      const cue = btn.dataset.insCue;
+      if(!cue) return;
+      const start = bodyEl.selectionStart || 0;
+      const end = bodyEl.selectionEnd || start;
+      const val = bodyEl.value;
+      const prefix = (start > 0 && !/\s/.test(val[start - 1])) ? ' ' : '';
+      const insert = prefix + cue + ' ';
+      bodyEl.value = val.slice(0, start) + insert + val.slice(end);
+      const nextPos = start + insert.length;
+      bodyEl.focus();
+      bodyEl.setSelectionRange(nextPos, nextPos);
+      bodyEl.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+  });
   // (2026-07-13) wire editor undo/redo history stack; prev: none
   const btnUndo = document.getElementById('btn-editor-undo');
   const btnRedo = document.getElementById('btn-editor-redo');
@@ -9991,8 +10288,25 @@ function renderSetlistsView(){
   const fabAdd = document.getElementById('fab-add-setlist-page');
   if(fabAdd) fabAdd.onclick = addSetlist;
 
+  // (2026-07-13) long-press setlist row opens Edit/Color/Duplicate modal; prev: click only
   document.querySelectorAll('[data-open-setlist]').forEach(el=>{
+    let lpTimer = null, lpFired = false;
+    const cancelLp = ()=>{ if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; } };
+    el.onpointerdown = ()=>{
+      lpFired = false;
+      cancelLp();
+      lpTimer = setTimeout(()=>{
+        lpTimer = null; lpFired = true;
+        state.modal = { type: 'rename-setlist', id: el.dataset.openSetlist };
+        render();
+      }, 420);
+    };
+    el.onpointerup = cancelLp;
+    el.onpointercancel = cancelLp;
+    el.onpointermove = cancelLp;
+    el.oncontextmenu = (e)=>{ e.preventDefault(); cancelLp(); state.modal = { type: 'rename-setlist', id: el.dataset.openSetlist }; render(); };
     el.onclick = ()=>{
+      if(lpFired){ lpFired = false; return; }
       state.filterFlag = null;
       state.filterMassPart = null;
       state.filterCat = null;
@@ -10154,7 +10468,8 @@ function renderFoldersView(){
   };
 
   const rows = state.categories.map(c=>{
-    const count = state.songs.filter(s=>(s.categories||[]).includes(c)).length;
+    // (2026-07-13) use unique non-personal folder count; prev: raw filter
+    const count = countUniqueFolderSongs(c);
     const ct = getFolderTheme(c);
     return `
       <div class="song-row folder-manage-row" data-cat="${escapeHtml(c)}" style="display:flex;align-items:center;gap:12px;padding:13px 14px;background:var(--bg);border-bottom:1px solid var(--line);margin:0;touch-action:pan-y;">
@@ -10208,8 +10523,29 @@ function renderFoldersView(){
   const fabAdd = document.getElementById('fab-add-folder-page');
   if(fabAdd) fabAdd.onclick = addFolder;
 
+  // (2026-07-13) long-press folder row opens edit/duplicate modal; prev: edit icon only
   document.querySelectorAll('[data-open-cat]').forEach(el=>{
+    let lpTimer = null, lpFired = false;
+    const cancelLp = ()=>{ if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; } };
+    el.onpointerdown = ()=>{
+      lpFired = false;
+      cancelLp();
+      lpTimer = setTimeout(()=>{
+        lpTimer = null; lpFired = true;
+        state.modal = { type: 'edit-folder', folder: el.dataset.openCat, search: '' };
+        render();
+      }, 420);
+    };
+    el.onpointerup = cancelLp;
+    el.onpointercancel = cancelLp;
+    el.onpointermove = cancelLp;
+    el.oncontextmenu = (e)=>{ e.preventDefault(); cancelLp(); state.modal = { type: 'edit-folder', folder: el.dataset.openCat, search: '' }; render(); };
     el.onclick = ()=>{
+      if(lpFired){ lpFired = false; return; }
+      state.libraryMode = 'mass';
+      try{ localStorage.setItem('ui:libraryMode', 'mass'); }catch(e){}
+      state.filterArtist = null;
+      state.filterSetlistId = null;
       state.filterFlag = null;
       state.filterMassPart = null;
       state.filterCat = el.dataset.openCat;
@@ -10762,11 +11098,20 @@ function iconForMassPart(name){
 }
 
 // (2026-07-13) left-align sidebar top labels & keep folder rows clean; prev: space-between
+// (2026-07-13) count unique non-personal songs in folder (no duplicates); prev: raw filter
+function countUniqueFolderSongs(cat){
+  const seen = new Set();
+  for(const s of (state.songs || [])){
+    if(!s || isPersonalSong(s)) continue;
+    if((s.categories || []).includes(cat)) seen.add(s.id);
+  }
+  return seen.size;
+}
 function sidebarHtml(){
   const isSyncLoading = state.loading && (!state.songs || !state.songs.length);
   const countShimmer = '<span class="skeleton-shimmer" style="width:18px;height:12px;border-radius:4px;display:inline-block;"></span>';
   const folderItems = state.categories.map(c=>{
-    const count = isSyncLoading ? countShimmer : state.songs.filter(s=>(s.categories||[]).includes(c)).length;
+    const count = isSyncLoading ? countShimmer : countUniqueFolderSongs(c);
     const ct = getFolderTheme(c);
     return `
       <div class="side-item folder-item-row" data-goto-folder="${escapeHtml(c)}" style="display:flex;align-items:center;justify-content:space-between;padding:10px 8px;">
@@ -10834,7 +11179,8 @@ function sidebarHtml(){
             '<span class="side-count">' + (state.songs||[]).filter(s=>isPersonalSong(s) && s.favorite).length + '</span>' +
           '</div>' +
           '<div class="side-item ' + (state.libraryMode==='personal' && !state.filterFlag && (state.filterCat==='Artists' || state.filterArtist)?'selected':'') + '" id="side-goto-personal-artists" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;">' +
-            '<span style="display:flex;align-items:center;flex-shrink:0;color:var(--accent);">&#9834;</span>' +
+            // (2026-07-13) full 18x18 artist SVG icon matching Favorites/Flags; prev: tiny note char
+            '<span style="display:flex;align-items:center;flex-shrink:0;color:var(--accent);"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v2h20v-2c0-3.33-6.67-5-10-5z"/></svg></span>' +
             '<span style="flex:1;text-align:left;">Artists</span>' +
             '<span class="side-count">' + getAllKnownPersonalArtists().length + '</span>' +
           '</div>' +
@@ -10925,12 +11271,13 @@ function wireSidebar(){
     }
   }, {passive:true});
 
-  document.querySelector('[data-goto-all]').onclick = ()=>{ closeSidebar(()=>{ state.filterFlag=null; state.filterCat='All'; state.filterMassPart=null; renderListView(); }); };
-  document.querySelector('[data-goto-fav]').onclick = ()=>{ closeSidebar(()=>{ state.filterFlag=null; state.filterCat='Favorites'; state.filterMassPart=null; renderListView(); }); };
+  // (2026-07-13) switch to mass mode when clicking mass sidebar items; prev: stayed personal
+  document.querySelector('[data-goto-all]').onclick = ()=>{ closeSidebar(()=>{ state.libraryMode='mass'; try{localStorage.setItem('ui:libraryMode','mass');}catch(e){} state.filterArtist=null; state.filterSetlistId=null; state.filterFlag=null; state.filterCat='All'; state.filterMassPart=null; renderListView(); }); };
+  document.querySelector('[data-goto-fav]').onclick = ()=>{ closeSidebar(()=>{ state.libraryMode='mass'; try{localStorage.setItem('ui:libraryMode','mass');}catch(e){} state.filterArtist=null; state.filterSetlistId=null; state.filterFlag=null; state.filterCat='Favorites'; state.filterMassPart=null; renderListView(); }); };
   // (2026-07-13) wire sidebar navigation to flags page; prev: none
   const sideFlagsBtn = document.querySelector('[data-goto-flags]');
   if(sideFlagsBtn){
-    sideFlagsBtn.onclick = ()=>{ closeSidebar(()=>{ state.filterFlag='all'; state.filterCat=null; state.filterMassPart=null; renderListView(); }); };
+    sideFlagsBtn.onclick = ()=>{ closeSidebar(()=>{ state.libraryMode='mass'; try{localStorage.setItem('ui:libraryMode','mass');}catch(e){} state.filterArtist=null; state.filterSetlistId=null; state.filterFlag='all'; state.filterCat=null; state.filterMassPart=null; renderListView(); }); };
   }
   document.querySelector('[data-goto-setlists]').onclick = ()=>{ closeSidebar(()=>{ state.filterFlag=null; state.view='setlists'; render(); }); };
   // (2026-07-13) wire sidebar navigation to folders page; prev: none
@@ -10948,10 +11295,24 @@ function wireSidebar(){
     };
   }
   // (2026-07-13) wire sidebar folder edit modal; prev: inline swatches
+  // (2026-07-13) switch to mass mode on mass folder click; prev: kept personal libraryMode
   document.querySelectorAll('[data-goto-folder]').forEach(el=>{
-    el.onclick = (e)=>{
+    let lpTimer = null, lpFired = false;
+    const cancelLp = ()=>{ if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; } };
+    el.onpointerdown = (e)=>{
       if(e.target.closest('[data-rename-folder],[data-del-folder]')) return;
-      closeSidebar(()=>{ state.filterFlag=null; state.filterCat = el.dataset.gotoFolder; state.filterMassPart=null; renderListView(); });
+      lpFired = false; cancelLp();
+      lpTimer = setTimeout(()=>{
+        lpTimer = null; lpFired = true;
+        closeSidebar(()=>{ state.modal = { type: 'edit-folder', folder: el.dataset.gotoFolder, search: '' }; render(); });
+      }, 420);
+    };
+    el.onpointerup = cancelLp; el.onpointercancel = cancelLp; el.onpointermove = cancelLp;
+    el.oncontextmenu = (e)=>{ e.preventDefault(); cancelLp(); closeSidebar(()=>{ state.modal = { type: 'edit-folder', folder: el.dataset.gotoFolder, search: '' }; render(); }); };
+    el.onclick = (e)=>{
+      if(lpFired){ lpFired = false; return; }
+      if(e.target.closest('[data-rename-folder],[data-del-folder]')) return;
+      closeSidebar(()=>{ state.libraryMode='mass'; try{localStorage.setItem('ui:libraryMode','mass');}catch(e){} state.filterArtist=null; state.filterSetlistId=null; state.filterFlag=null; state.filterCat = el.dataset.gotoFolder; state.filterMassPart=null; renderListView(); });
     };
   });
   document.querySelectorAll('[data-rename-folder]').forEach(btn=>{
@@ -11003,8 +11364,9 @@ function wireSidebar(){
       });
     };
   });
+  // (2026-07-13) switch to mass mode on mass part click; prev: kept personal libraryMode
   document.querySelectorAll('[data-goto-masspart]').forEach(el=>{
-    el.onclick = ()=>{ closeSidebar(()=>{ state.filterFlag=null; state.filterMassPart = el.dataset.gotoMasspart; renderListView(); }); };
+    el.onclick = ()=>{ closeSidebar(()=>{ state.libraryMode='mass'; try{localStorage.setItem('ui:libraryMode','mass');}catch(e){} state.filterArtist=null; state.filterSetlistId=null; state.filterFlag=null; state.filterMassPart = el.dataset.gotoMasspart; renderListView(); }); };
   });
   document.getElementById('side-add-folder').onclick = ()=>{ closeSidebar(()=>{ state.modal={type:'categories'}; renderListView(); }); };
   document.getElementById('side-add-masspart').onclick = ()=>{ closeSidebar(()=>{ state.modal={type:'massparts'}; renderListView(); }); };
@@ -11013,7 +11375,7 @@ function wireSidebar(){
     state.libraryMode = mode === 'personal' ? 'personal' : 'mass';
     try{ localStorage.setItem('ui:libraryMode', state.libraryMode); }catch(e){}
   };
-  document.querySelectorAll('[data-goto-all], [data-goto-fav], [data-goto-flags], [data-goto-cat], [data-goto-masspart]').forEach(el => {
+  document.querySelectorAll('[data-goto-all], [data-goto-fav], [data-goto-flags], [data-goto-cat], [data-goto-folder], [data-goto-masspart]').forEach(el => {
     el.addEventListener('click', ()=>{ setLibraryMode('mass'); }, true);
   });
   window.promptNewPersonalFolder = ()=>{
@@ -11464,6 +11826,10 @@ function modalHtml(){
               <button class="btn btn-primary" id="btn-save-folder-name" style="flex:0 0 auto;padding:8px 14px;min-height:38px;font-size:13px;">Rename</button>
             </div>
           </div>
+          <!-- (2026-07-13) add Duplicate Folder button in edit-folder modal; prev: none -->
+          <div style="margin-bottom:12px;">
+            <button type="button" class="btn btn-secondary" id="btn-duplicate-folder" style="width:100%;min-height:38px;font-size:13px;font-weight:700;">Duplicate Folder</button>
+          </div>
           <div class="field" style="margin-bottom:12px;">
             <label>Folder & Chip Color Theme (${escapeHtml(ct.label)})</label>
             <div style="display:flex;align-items:center;gap:8px;padding:4px 0;">
@@ -11593,6 +11959,7 @@ function modalHtml(){
             <button class="icon-btn" id="modal-x" style="width:28px;height:28px;flex-shrink:0;">${iconClose()}</button>
           </div>
           <!-- (2026-07-13) only hide delete for lit dialogues; prev: all Misal Romano -->
+          <!-- (2026-07-13) move Duplicate left of Exclude row; prev: top row -->
           <div style="display:flex;gap:10px;margin-bottom:10px;">
             <button class="btn btn-secondary" id="ctx-edit" style="flex:1;">Edit song</button>
             ${isUndeletableDialogue(song) ? '' : `
@@ -11601,8 +11968,9 @@ function modalHtml(){
               </button>
             `}
           </div>
-          <div style="margin-bottom:14px;">
-            <button class="btn ${isExcluded?'btn-primary':'btn-secondary'}" id="ctx-toggle-exclude" style="width:100%;min-height:42px;padding:10px;">
+          <div style="display:flex;gap:8px;margin-bottom:14px;">
+            <button class="btn btn-secondary" id="ctx-duplicate" style="flex:0 0 auto;min-height:42px;padding:10px 14px;">Duplicate</button>
+            <button class="btn ${isExcluded?'btn-primary':'btn-secondary'}" id="ctx-toggle-exclude" style="flex:1;min-height:42px;padding:10px;">
               ${isExcluded ? `Include in "${escapeHtml(scopeLabel)}" Swipe Order` : `Exclude (Skip on Swipe in "${escapeHtml(scopeLabel)}")`}
             </button>
           </div>
@@ -11819,14 +12187,30 @@ function modalHtml(){
         </div>
       </div>`;
   }
+  // (2026-07-13) add setlist color palette & duplicate in setlist modal; prev: rename only
   if(state.modal.type==='rename-setlist'){
     const sl = state.setlists.find(s=>s.id===state.modal.id);
     if(!sl) return '';
+    const curColor = sl.color || 'purple';
+    const st = FOLDER_THEMES[curColor] || FOLDER_THEMES.purple;
+    const swatches = Object.values(FOLDER_THEMES).map(t=>`
+      <button type="button" class="theme-swatch-btn ${curColor===t.key?'selected':''}" data-edit-sl-color="${t.key}" title="${t.label}" style="background:${t.swatch};"></button>
+    `).join('');
     return `
       <div class="modal-backdrop" id="modal-bg">
         <div class="modal">
-          <h3>Rename Setlist</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <h3 style="margin:0;color:${st.swatch};">Edit Setlist</h3>
+            <button class="icon-btn" id="modal-x">${iconClose()}</button>
+          </div>
           <div class="field"><label>Name</label><input id="rename-sl-input" value="${escapeHtml(sl.name)}"/></div>
+          <div class="field" style="margin-bottom:12px;">
+            <label>Setlist Color Theme (${escapeHtml(st.label)})</label>
+            <div style="display:flex;align-items:center;gap:8px;padding:4px 0;flex-wrap:wrap;">${swatches}</div>
+          </div>
+          <div style="margin-bottom:12px;">
+            <button type="button" class="btn btn-secondary" id="btn-duplicate-setlist" style="width:100%;min-height:38px;font-size:13px;font-weight:700;">Duplicate Setlist</button>
+          </div>
           <div class="save-bar" style="padding:0;margin-top:6px;">
             <button class="btn btn-secondary" id="rename-sl-cancel">Cancel</button>
             <button class="btn btn-primary" id="rename-sl-save">Save</button>
@@ -12381,6 +12765,39 @@ function wireModal(){
     };
   });
   // (2026-07-13) open confirm-rename-folder modal then close & toast; prev: stay open
+  // (2026-07-13) wire Duplicate Folder action in edit-folder modal; prev: none
+  const dupFolderBtn = document.getElementById('btn-duplicate-folder');
+  if(dupFolderBtn){
+    dupFolderBtn.onclick = ()=>{
+      const srcFolder = state.modal && state.modal.folder;
+      if(!srcFolder) return;
+      let newName = srcFolder + ' (Copy)';
+      let n = 2;
+      while(state.categories.some(c => c.toLowerCase() === newName.toLowerCase())){
+        newName = srcFolder + ' (Copy ' + n + ')';
+        n++;
+      }
+      state.categories.push(newName);
+      LocalAdapter.save('categories', state.categories);
+      Store.saveCategories(state.categories).catch(err=>console.warn(err));
+      if(state.folderColors && state.folderColors[srcFolder]){
+        state.folderColors[newName] = state.folderColors[srcFolder];
+        Store.saveFolderColors(state.folderColors).catch(err=>console.warn(err));
+      }
+      const inFolder = state.songs.filter(s => (s.categories || []).includes(srcFolder));
+      inFolder.forEach(s => {
+        if(!Array.isArray(s.categories)) s.categories = [];
+        if(!s.categories.includes(newName)){
+          s.categories.push(newName);
+          LocalAdapter.save('song:' + s.id, s);
+          Store.saveSong(s).catch(err=>console.warn(err));
+        }
+      });
+      state.modal = null;
+      render();
+      showToast(`Duplicated folder "${newName}"`);
+    };
+  }
   const saveFolderNameBtn = document.getElementById('btn-save-folder-name');
   if(saveFolderNameBtn){
     saveFolderNameBtn.onclick = ()=>{
@@ -12653,11 +13070,34 @@ function wireModal(){
   // (2026-07-13) wire song context actions & flags with closeActiveModal; prev: stuck modal
   const ctxEdit = document.getElementById('ctx-edit');
   if(ctxEdit) ctxEdit.onclick = ()=>{ const id = state.modal?.id; closeActiveModal(); openEditor(id); };
-  const ctxToggleEx = document.getElementById('ctx-toggle-exclude');
-  if(ctxToggleEx) ctxToggleEx.onclick = async ()=>{
+  // (2026-07-13) wire Duplicate Song in song-context modal; prev: none
+  const ctxDup = document.getElementById('ctx-duplicate');
+  if(ctxDup) ctxDup.onclick = ()=>{
     const id = state.modal?.id;
-    await toggleSongIncludeExclude(id);
+    const orig = state.songs.find(s=>s.id===id);
+    if(!orig) return;
+    const baseTitle = cleanSongTitleForDisplay(orig.title);
+    const copySong = {
+      ...orig,
+      id: 'song_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      title: baseTitle + ' (Copy)',
+      categories: Array.isArray(orig.categories) ? orig.categories.slice() : [],
+      massParts: Array.isArray(orig.massParts) ? orig.massParts.slice() : [],
+      updatedAt: Date.now()
+    };
+    state.songs.push(copySong);
+    LocalAdapter.save('song:' + copySong.id, copySong);
+    Store.saveSong(copySong).catch(err=>console.warn(err));
     closeActiveModal();
+    renderListView();
+    showToast(`Duplicated "${baseTitle}"`);
+  };
+  // (2026-07-13) close modal immediately on exclude toggle; prev: awaited save
+  const ctxToggleEx = document.getElementById('ctx-toggle-exclude');
+  if(ctxToggleEx) ctxToggleEx.onclick = ()=>{
+    const id = state.modal?.id;
+    closeActiveModal();
+    toggleSongIncludeExclude(id);
   };
   const ctxDelete = document.getElementById('ctx-delete');
   // (2026-07-13) only block deleting lit dialogues in context menu; prev: all Misal Romano
@@ -13044,14 +13484,8 @@ function wireModal(){
           state.viewerDisplayMode = 'ppt';
           // (2026-07-13) open PPT with saved per-device lines; prev: forced 2L
           state.pptLinesPerSlide = getSongPptLines(song);
-          let memSlide = (typeof song.pptSlideIndex === 'number' && song.pptSlideIndex >= 0) ? song.pptSlideIndex : -1;
-          if(memSlide < 0){
-            try{
-              const map = JSON.parse(localStorage.getItem('ui:pptSlidePositions') || '{}') || {};
-              if(typeof map[song.id] === 'number' && map[song.id] >= 0) memSlide = map[song.id];
-            }catch(e){}
-          }
-          state.pptSlideIndex = memSlide >= 0 ? memSlide : 0;
+          // (2026-07-13) reset PPT slide to 0 when stale (>6h or new day); prev: permanent last slide
+          state.pptSlideIndex = getFreshPptSlideIndex(song);
           stopAutoscroll();
           // (2026-07-13) open PPT instantly without modal transition; prev: closeActiveModal
           state.modal = null;
@@ -13191,14 +13625,43 @@ function wireModal(){
     render();
   };
 
-  // ---- rename-setlist ----
+  // ---- rename-setlist (with color palette & duplicate) ----
   const renameSlCancel = document.getElementById('rename-sl-cancel');
   if(renameSlCancel) renameSlCancel.onclick = ()=>{ state.modal=null; render(); };
+  // (2026-07-13) wire setlist color swatches & duplicate action; prev: rename only
+  document.querySelectorAll('[data-edit-sl-color]').forEach(btn => {
+    btn.onclick = ()=>{
+      const sl = state.setlists.find(s=>s.id===state.modal.id);
+      if(!sl) return;
+      sl.color = btn.dataset.editSlColor;
+      LocalAdapter.save('setlist:' + sl.id, sl);
+      Store.saveSetlist(sl).catch(err=>console.warn(err));
+      render();
+    };
+  });
+  const dupSlBtn = document.getElementById('btn-duplicate-setlist');
+  if(dupSlBtn) dupSlBtn.onclick = ()=>{
+    const sl = state.setlists.find(s=>s.id===state.modal.id);
+    if(!sl) return;
+    const copySl = {
+      ...sl,
+      id: 'sl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: sl.name + ' (Copy)',
+      items: Array.isArray(sl.items) ? sl.items.map(it => ({ ...it })) : [],
+      updatedAt: Date.now()
+    };
+    state.setlists.push(copySl);
+    LocalAdapter.save('setlist:' + copySl.id, copySl);
+    Store.saveSetlist(copySl).catch(err=>console.warn(err));
+    state.modal = null;
+    render();
+    showToast(`Duplicated setlist "${sl.name}"`);
+  };
   const renameSlSave = document.getElementById('rename-sl-save');
   if(renameSlSave) renameSlSave.onclick = async ()=>{
     const sl = state.setlists.find(s=>s.id===state.modal.id);
     const val = document.getElementById('rename-sl-input').value.trim();
-    if(sl && val){ sl.name = val; await Store.saveSetlist(sl); }
+    if(sl && val){ sl.name = val; LocalAdapter.save('setlist:'+sl.id, sl); await Store.saveSetlist(sl); }
     state.modal = null; render();
   };
 

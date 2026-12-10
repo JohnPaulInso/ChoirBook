@@ -411,7 +411,13 @@
           blocks.push({ type: 'section', lines: [unwrapped.replace(/:+\s*$/, '')] });
           continue;
         }
-        const clean = trimmed.replace(/<[^>]+>/g, '').trim();
+        // (2026-07-13) strip arrangement cues in lyrics-only exports; prev: kept cues
+        const clean = trimmed
+          .replace(/<[^>]+>/g, '')
+          .replace(/\(\s*(Main\s*[A-D]|Rise\s*Up|Rise\s*Down|Build\s*Up|Slow\s*Down|Fill(?:\s*\d+)?|End(?:ing)?|Rit\.?)\s*\)|\b(Main\s*[A-D]|Rise\s*Up|Rise\s*Down|Build\s*Up|Slow\s*Down|Fill(?:\s*\d+)?|End(?:ing)?)\b/gi, '')
+          .replace(/[ \t]{2,}/g, ' ')
+          .replace(/\s+([.,;!?])/g, '$1')
+          .trim();
         if(clean) blocks.push({ type: 'lyric', lines: [clean] });
       } else {
         if(isExportLyricSectionHeader(trimmed) || EXPORT_SKIP_SECTION_RE.test(unwrapped)){

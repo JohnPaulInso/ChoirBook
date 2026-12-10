@@ -1,6 +1,5 @@
-// (2026-07-13) bump sw shell cache to v49; prev: v48
-// (2026-07-13) bump cache to v160 for artist hover & slide animation; prev: v159
-const CACHE_NAME = 'songbook-shell-v160';
+// (2026-07-13) bump cache to v167 for include/exclude toast; prev: v166
+const CACHE_NAME = 'songbook-shell-v167';
 const SHELL_FILES = [
   './index.html',
   './css/style.css',
