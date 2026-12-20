@@ -6,8 +6,8 @@
     "semantic_hash": "fd3e09ee98396a6683e9f886b37aaf2c"
   },
   "android/app/capacitor.build.gradle": {
-    "mtime": 1795281232.5199687,
-    "seen": 1795281458.6136374,
+    "mtime": 1797773855.258476,
+    "seen": 1797774230.8816473,
     "ast_hash": "c27b59141ab8f7f423f32c574a8eaa65",
     "semantic_hash": "c27b59141ab8f7f423f32c574a8eaa65"
   },
@@ -24,10 +24,10 @@
     "semantic_hash": "fbaf7cc870c663eb52dcf218531c439d"
   },
   "android/app/src/main/java/com/choirbookpro/app/MainActivity.java": {
-    "mtime": 1793970786.3944337,
-    "seen": 1794067478.1510663,
-    "ast_hash": "ce3d2a6b955929bf01fd0256c130e3e0",
-    "semantic_hash": "ce3d2a6b955929bf01fd0256c130e3e0"
+    "mtime": 1796482055.7532537,
+    "seen": 1797774230.8816538,
+    "ast_hash": "1f2e45e9e49d281126c945cea3704d2e",
+    "semantic_hash": "1f2e45e9e49d281126c945cea3704d2e"
   },
   "android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java": {
     "mtime": 1785512756.0,
@@ -42,8 +42,8 @@
     "semantic_hash": "682315a426653617c6a74fc12bef55b6"
   },
   "android/capacitor.settings.gradle": {
-    "mtime": 1795281232.518959,
-    "seen": 1795281458.6146896,
+    "mtime": 1797773855.258476,
+    "seen": 1797774230.8816571,
     "ast_hash": "25d1ed8ac23c06267571b5210d1ade45",
     "semantic_hash": "25d1ed8ac23c06267571b5210d1ade45"
   },
@@ -84,10 +84,10 @@
     "semantic_hash": "2ef3df7caa84875136011501b7cac628"
   },
   "js/app.js": {
-    "mtime": 1795281326.5269165,
-    "seen": 1795281458.6157749,
-    "ast_hash": "bc0763f7263e0e731863c60384790c13",
-    "semantic_hash": "bc0763f7263e0e731863c60384790c13"
+    "mtime": 1797773577.9983027,
+    "seen": 1797774230.8816652,
+    "ast_hash": "887a45322255fd4ea379a1693b1ebae3",
+    "semantic_hash": "887a45322255fd4ea379a1693b1ebae3"
   },
   "js/firebase-config.js": {
     "mtime": 1793634338.1893795,
@@ -102,16 +102,16 @@
     "semantic_hash": "a3f527aeee33f07f5bbd03d01aea79c1"
   },
   "manifest.json": {
-    "mtime": 1784882236.0,
-    "seen": 1793634843.9627008,
-    "ast_hash": "d627d83a7a35f8a4bbe80998c78c1f36",
-    "semantic_hash": "d627d83a7a35f8a4bbe80998c78c1f36"
+    "mtime": 1796486932.4953864,
+    "seen": 1797774230.8816695,
+    "ast_hash": "c9d71b609bb657a67c4422bf63980f7a",
+    "semantic_hash": "c9d71b609bb657a67c4422bf63980f7a"
   },
   "package.json": {
-    "mtime": 1795278207.5341353,
-    "seen": 1795281458.6161935,
-    "ast_hash": "e89577f3454adc63cf3ba2389820c3d6",
-    "semantic_hash": "e89577f3454adc63cf3ba2389820c3d6"
+    "mtime": 1797773855.490638,
+    "seen": 1797774230.8816707,
+    "ast_hash": "44cf22058d7ad63e64f6d2bd95c849ef",
+    "semantic_hash": "44cf22058d7ad63e64f6d2bd95c849ef"
   },
   "IMPROVEMENTS.md": {
     "mtime": 1785914073.054296,
@@ -132,22 +132,22 @@
     "semantic_hash": "b74b1b2d557b88f38f549b599a2badf7"
   },
   "index.html": {
-    "mtime": 1795281325.3097167,
-    "seen": 1795281458.6169183,
-    "ast_hash": "87e9db33ae269f950d513fc50bc16ca0",
-    "semantic_hash": "87e9db33ae269f950d513fc50bc16ca0"
+    "mtime": 1797773855.3972213,
+    "seen": 1797774230.8816805,
+    "ast_hash": "5f07903028734dad14a67e81327bb3e0",
+    "semantic_hash": "5f07903028734dad14a67e81327bb3e0"
   },
   "android/app/src/main/java/com/choirbookpro/app/GoogleOneTapPlugin.java": {
-    "mtime": 1795271573.2124856,
-    "seen": 1795281458.614017,
-    "ast_hash": "59b3cdb65ca43d8ae829256f0cf9ece0",
-    "semantic_hash": "59b3cdb65ca43d8ae829256f0cf9ece0"
+    "mtime": 1796482055.7532537,
+    "seen": 1797774230.8816526,
+    "ast_hash": "f8bb327f37068647afbbd2bdc183ce09",
+    "semantic_hash": "f8bb327f37068647afbbd2bdc183ce09"
   },
   "sw.js": {
-    "mtime": 1795281327.547791,
-    "seen": 1795281458.616195,
-    "ast_hash": "3adb2cacb79ba9b96f8bbfae5b063c1a",
-    "semantic_hash": "3adb2cacb79ba9b96f8bbfae5b063c1a"
+    "mtime": 1797773855.7781878,
+    "seen": 1797774230.8816714,
+    "ast_hash": "1acb91d47b429ca4a869a853eda6cbf8",
+    "semantic_hash": "1acb91d47b429ca4a869a853eda6cbf8"
   },
   "DESIGN_PLAN.md": {
     "mtime": 1793634903.7199605,
@@ -166,72 +166,6 @@
     "seen": 1794067478.1516876,
     "ast_hash": "5a5040e9441a3eba60f761efe34f7ac8",
     "semantic_hash": "5a5040e9441a3eba60f761efe34f7ac8"
-  },
-  "android/app/src/main/res/drawable-land-hdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596811,
-    "ast_hash": "f7a80786dd355bd39014e58027aa6e19",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-land-mdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.859682,
-    "ast_hash": "acc976d4a36479233371a53021525c0c",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-land-xhdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.859683,
-    "ast_hash": "b8c72969bc1f78aab71a76035360d4af",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-land-xxhdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596838,
-    "ast_hash": "f87e988387b07d843905f38b084929fb",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-land-xxxhdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596847,
-    "ast_hash": "055a69553b16b0bf5f72094a2e459fc7",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-port-hdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596854,
-    "ast_hash": "5eb10d16c81338abe8bbc033d49638a8",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-port-mdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596861,
-    "ast_hash": "d855a76a5070c8e6fcfd83a27549bdce",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-port-xhdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596869,
-    "ast_hash": "df100b2a36bdb98b711cca58941728de",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-port-xxhdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596876,
-    "ast_hash": "2c1b668364e815256f67b71dcdfa4d6e",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable-port-xxxhdpi/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596885,
-    "ast_hash": "b5b1b22b59abe686c1df0d74a423d034",
-    "semantic_hash": ""
-  },
-  "android/app/src/main/res/drawable/splash.png": {
-    "mtime": 1785512756.0,
-    "seen": 1794051189.8596892,
-    "ast_hash": "acc976d4a36479233371a53021525c0c",
-    "semantic_hash": ""
   },
   "android/app/src/main/res/mipmap-hdpi/ic_launcher.png": {
     "mtime": 1793648782.3746977,
@@ -432,9 +366,21 @@
     "semantic_hash": "3a213fc21fa03d96c5706f5c54353c10"
   },
   "js/lyrics-tools.js": {
-    "mtime": 1795271892.545056,
-    "seen": 1795281458.6159222,
-    "ast_hash": "a36d093d9e755118081fa3af15c9df12",
-    "semantic_hash": "a36d093d9e755118081fa3af15c9df12"
+    "mtime": 1796925534.8267162,
+    "seen": 1797774230.8816674,
+    "ast_hash": "c7f81963bba28430d55554cb179c6923",
+    "semantic_hash": "c7f81963bba28430d55554cb179c6923"
+  },
+  "DEVICE_SYNC_SCENARIOS.md": {
+    "mtime": 1796483205.6281588,
+    "seen": 1797774230.881674,
+    "ast_hash": "615cd8d4947515d196c2a1de90695de5",
+    "semantic_hash": "615cd8d4947515d196c2a1de90695de5"
+  },
+  "GEMINI_CHORD_FORMAT_PROMPT.md": {
+    "mtime": 1796924916.0559154,
+    "seen": 1797774230.881675,
+    "ast_hash": "021b138627dc7cdfce42cd8b71159d93",
+    "semantic_hash": "021b138627dc7cdfce42cd8b71159d93"
   }
 }

@@ -55,6 +55,13 @@ public class GoogleOneTapPlugin extends Plugin {
         }
     }
 
+    // (2026-07-13) track PPT active state natively for mouse side buttons; prev: none
+    @PluginMethod
+    public void setPptModeActive(PluginCall call) {
+        MainActivity.pptModeActive = call.getBoolean("active", false);
+        call.resolve();
+    }
+
     @PluginMethod
     public void setImmersiveMode(PluginCall call) {
         boolean hide = call.getBoolean("hide", true);

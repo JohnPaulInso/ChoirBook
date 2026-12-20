@@ -7506,7 +7506,7 @@ function renderPptOverlayHtml(song){
       <!-- (2026-07-13) horizontal song-swipe feedback pill in PPT; prev: none -->
       <div id="ppt-song-swipe-pill" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:40;padding:7px 14px;border-radius:999px;background:rgba(17,19,24,0.88);border:1.5px solid rgba(255,255,255,0.22);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:0.2px;white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:border-color 140ms,color 140ms,background 140ms;"></div>
       <div class="ppt-slide-stage" id="ppt-slide-stage">
-        <div class="ppt-slide-content" id="ppt-slide-content">
+        <div class="ppt-slide-content ${state.pptSongEnterAnim === 'next' ? 'ppt-song-enter-next' : (state.pptSongEnterAnim === 'prev' ? 'ppt-song-enter-prev' : '')}" id="ppt-slide-content">
           ${slide.lines.map((l, idx) => {
             const v = slide.voices && slide.voices[idx];
             const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
@@ -7562,10 +7562,23 @@ function wirePptOverlayEvents(song){
     document.removeEventListener('visibilitychange', window._pptVisibilityHandler);
     window._pptVisibilityHandler = null;
   }
+  // (2026-07-13) sync native PPT active flag for Android mouse side buttons; prev: none
+  const notifyNativePptActive = (active)=>{
+    try{
+      const gPlugin = window.Capacitor?.Plugins?.GoogleOneTap || (typeof window.Capacitor?.registerPlugin === 'function' ? window.Capacitor.registerPlugin('GoogleOneTap') : null);
+      if(gPlugin && typeof gPlugin.setPptModeActive === 'function'){
+        gPlugin.setPptModeActive({ active: !!active }).catch(()=>{});
+      }
+    }catch(e){}
+  };
   if(state.viewerDisplayMode !== 'ppt' || !song){
+    notifyNativePptActive(false);
+    window.__cbpPptSideBtn = null;
     releasePptWakeLock();
     return;
   }
+  notifyNativePptActive(true);
+  if(state.pptSongEnterAnim) state.pptSongEnterAnim = null;
   const overlay = document.getElementById('ppt-presentation-overlay');
   const stage = document.getElementById('ppt-slide-stage');
   const content = document.getElementById('ppt-slide-content');
@@ -7798,6 +7811,8 @@ function wirePptOverlayEvents(song){
     // (2026-07-13) persist Psalm mini slide index on exit; prev: unsynced
     if(isPsalmSong(song)) state.psalmMiniSlideIndex = state.pptSlideIndex;
     persistSongPptState(true);
+    notifyNativePptActive(false);
+    window.__cbpPptSideBtn = null;
     releasePptWakeLock();
     state.pptBlanked = false;
     state.pptChromeHidden = false;
@@ -7859,15 +7874,15 @@ function wirePptOverlayEvents(song){
   const currentIndex = songList.findIndex(s => s.id === song.id);
   const prevSong = currentIndex > 0 ? songList[currentIndex - 1] : null;
   const nextSong = currentIndex >= 0 && currentIndex < songList.length - 1 ? songList[currentIndex + 1] : null;
-  // (2026-07-13) support target slide on PPT song switch; prev: targetSong only
-  const switchPptSong = (targetSong, targetSlide = 0)=>{
+  // (2026-07-13) subtle slide-fade direction on PPT song switch; prev: instant
+  const switchPptSong = (targetSong, targetSlide = 0, dir = null)=>{
     if(!targetSong) return;
     savePptSlidePosition(song, state.pptSlideIndex);
-    // (2026-07-13) persist per-device lines on exit/switch; prev: shared field
     setSongPptLines(song, state.pptLinesPerSlide);
     persistSongPptState(true);
     state.pptSectionsOpen = false;
     state.pptKeepOpenOnSwitch = true;
+    state.pptSongEnterAnim = dir || (prevSong && targetSong.id === prevSong.id ? 'prev' : (nextSong && targetSong.id === nextSong.id ? 'next' : null));
     state.pptPendingSlideTarget = targetSlide >= 0 ? targetSlide : 0;
     state.pptSlideIndex = state.pptPendingSlideTarget;
     state.currentId = targetSong.id;
@@ -7875,9 +7890,9 @@ function wirePptOverlayEvents(song){
     renderViewer();
   };
   const prevSongBtn = document.getElementById('ppt-prev-song');
-  if(prevSongBtn && prevSong) prevSongBtn.onclick = (e)=>{ e.stopPropagation(); prevSongBtn.blur(); switchPptSong(prevSong); };
+  if(prevSongBtn && prevSong) prevSongBtn.onclick = (e)=>{ e.stopPropagation(); prevSongBtn.blur(); switchPptSong(prevSong, 0, 'prev'); };
   const nextSongBtn = document.getElementById('ppt-next-song');
-  if(nextSongBtn && nextSong) nextSongBtn.onclick = (e)=>{ e.stopPropagation(); nextSongBtn.blur(); switchPptSong(nextSong); };
+  if(nextSongBtn && nextSong) nextSongBtn.onclick = (e)=>{ e.stopPropagation(); nextSongBtn.blur(); switchPptSong(nextSong, 0, 'next'); };
 
   const metaBtn = document.getElementById('ppt-song-meta-btn');
   if(metaBtn){
@@ -8467,6 +8482,12 @@ function wirePptOverlayEvents(song){
     } else if(k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp'){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
       goToSlide(state.pptSlideIndex - 1);
+    } else if(k === 'BrowserBack' || k === 'GoBack'){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if(prevSong) switchPptSong(prevSong, 0, 'prev');
+    } else if(k === 'BrowserForward' || k === 'GoForward'){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if(nextSong) switchPptSong(nextSong, 0, 'next');
     } else if(k === 'b' || k === 'B'){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
       toggleBlank();
@@ -8482,15 +8503,20 @@ function wirePptOverlayEvents(song){
     }
   };
   window.addEventListener('keydown', window._pptKeyHandler, true);
-  // (2026-07-13) map mouse side thumb buttons (3/4) to prev/next song in PPT; prev: browser nav
+  // (2026-07-13) wire native Android & desktop mouse side buttons to prev/next song; prev: desktop only
+  window.__cbpPptSideBtn = (dir)=>{
+    if(state.viewerDisplayMode !== 'ppt') return;
+    if(dir === 'prev' && prevSong) switchPptSong(prevSong, 0, 'prev');
+    else if(dir === 'next' && nextSong) switchPptSong(nextSong, 0, 'next');
+  };
   window._pptMouseSideDown = (e)=>{
     if(state.viewerDisplayMode !== 'ppt') return;
     if(e.button === 3){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if(prevSong) switchPptSong(prevSong, 0);
+      if(prevSong) switchPptSong(prevSong, 0, 'prev');
     } else if(e.button === 4){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if(nextSong) switchPptSong(nextSong, 0);
+      if(nextSong) switchPptSong(nextSong, 0, 'next');
     }
   };
   window._pptMouseSideBlock = (e)=>{

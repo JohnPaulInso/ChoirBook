@@ -1,4 +1,6 @@
 node_modules/
 www/
+graphify-out/
+.graphify_*
 .DS_Store
 Thumbs.db

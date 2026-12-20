@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v193 & precache self-hosted offline fonts; prev: v192
-const CACHE_NAME = 'songbook-shell-v193';
+// (2026-07-13) bump cache to v194 for Android mouse side buttons & PPT song animation; prev: v193
+const CACHE_NAME = 'songbook-shell-v194';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',

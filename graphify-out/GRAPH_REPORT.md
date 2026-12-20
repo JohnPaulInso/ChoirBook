@@ -1,149 +1,158 @@
-# Graph Report - Choir Book Pro  (2026-11-22)
+# Graph Report - Choir Book Pro  (2026-12-20)
 
 ## Corpus Check
-- 73 files · ~142,174 words
+- 66 files · ~170,574 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 25 file(s) not represented in the graph (top: .xml 10, (none) 3, .bat 3)
+- Unclassified: 34 file(s) not represented in the graph (top: .xml 11, .woff2 6, (none) 3)
 
 ## Summary
-- 414 nodes · 1041 edges · 32 communities (15 shown, 17 thin omitted)
-- Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 5 edges (avg confidence: 0.85)
+- 486 nodes · 1292 edges · 31 communities (16 shown, 15 thin omitted)
+- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 17 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Community Hubs (Navigation)
-- PPT Mode & Piano Engine
-- Song & Setlist Management
-- Chord Charts & GSMA Export
-- Core App Controller & Cues
-- Chord Parser & Liturgical Cues
-- Android Google One-Tap Native
-- Editor Overlay & UI Icons
-- OCR Scanner & Sheet Exporter
-- Firestore & Store Persistence
-- Android Unit & UI Tests
-- Setlist & Viewer Filtering
-- PWA Web App Manifest
-- Android Native Orientation & File Plugin
-- Offline Write Queue & Sync
-- Android MainActivity Bridge
-- Store Batch Query Helpers
-- Architecture & Sync Documentation
-- HTML App Entrypoint & SDKs
-- JS Service Worker Shell
+- Modals, Diagrams & Trash
+- Song Viewer & Key Finder
+- Core App & Song Metadata
+- Offline Queue & Delta Sync
+- Chord, Voice & Cue Parsing
+- Architecture & Design Docs
+- Capacitor & Package Config
+- PPT Presentation & Zoom
+- Lyrics OCR & Document Export
+- Chord Editor & Voice Markers
+- Android MainActivity & Intents
+- Firestore Storage Adapter
+- Song List & Mass Sections
+- Piano Audio & Chord Synthesis
+- Android Native Bridge Plugin
+- Android Instrumentation Tests
+- Auth, Login & PPT-Only Role
+- PWA Web Manifest
+- Store Read Helpers
+- Legacy JS Service Worker
 - Root Service Worker Cache
-- App Icons & Splash Assets
 
 ## God Nodes (most connected - your core abstractions)
-1. `renderViewer()` - 62 edges
-2. `wireModal()` - 48 edges
-3. `renderListView()` - 42 edges
-4. `escapeHtml()` - 33 edges
-5. `renderEditor()` - 33 edges
-6. `renderSetlistEditor()` - 27 edges
-7. `modalHtml()` - 25 edges
-8. `renderSongSheetContent()` - 23 edges
-9. `render()` - 22 edges
-10. `get()` - 20 edges
+1. `renderViewer()` - 69 edges
+2. `wireModal()` - 50 edges
+3. `renderListView()` - 49 edges
+4. `renderEditor()` - 42 edges
+5. `modalHtml()` - 38 edges
+6. `escapeHtml()` - 36 edges
+7. `renderSetlistEditor()` - 28 edges
+8. `get()` - 27 edges
+9. `renderSongSheetContent()` - 27 edges
+10. `render()` - 24 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `index.html App Entrypoint` --references--> `PWA & Android Launcher/Splash Icons`  [EXTRACTED]
-  index.html → icons/icon-512.png
-- `Google Auth & One-Tap Integration Guide` --conceptually_related_to--> `Choir Book Pro Architecture Blueprint`  [INFERRED]
-  GOOGLE_AUTH_SETUP.md → DESIGN_PLAN.md
-- `Liturgical Mass Order & Cues Structure` --conceptually_related_to--> `Choir Book Pro Architecture Blueprint`  [INFERRED]
-  Mass-Flow.md → DESIGN_PLAN.md
-- `Choir Book Pro Improvements & Changelog` --references--> `Choir Book Pro Architecture Blueprint`  [EXTRACTED]
+- `Android Debug SHA-1 Fingerprint & google-services.json (choirbook-2317)` --semantically_similar_to--> `Google Auth Provider, Authorized Domain (127.0.0.1) & Android SHA-1`  [AMBIGUOUS] [semantically similar]
+  GOOGLE_AUTH_SETUP.md → SETUP_INSTRUCTIONS.md
+- `Offline Dirty Queue (cbp_offline_dirty) & Conflict Resolution` --conceptually_related_to--> `Dual-Layer Storage Pattern (Local Cache + Cloud Firestore)`  [INFERRED]
+  DEVICE_SYNC_SCENARIOS.md → DESIGN_PLAN.md
+- `Live Real-Time Multi-Device Sync (onSnapshot + Local Mirroring)` --conceptually_related_to--> `Dual-Layer Storage Pattern (Local Cache + Cloud Firestore)`  [INFERRED]
   IMPROVEMENTS.md → DESIGN_PLAN.md
-- `Development & Capacitor Setup Instructions` --references--> `index.html App Entrypoint`  [EXTRACTED]
-  SETUP_INSTRUCTIONS.md → index.html
+- `Firestore Per-User Security Rules (users/{userId}/data)` --conceptually_related_to--> `Dual-Layer Storage Pattern (Local Cache + Cloud Firestore)`  [INFERRED]
+  SETUP_INSTRUCTIONS.md → DESIGN_PLAN.md
+- `Future Reliability & Performance Initiatives` --semantically_similar_to--> `Scalability & Extensibility Roadmap`  [INFERRED] [semantically similar]
+  IMPROVEMENTS.md → DESIGN_PLAN.md
 
 ## Import Cycles
 - None detected.
 
-## Hyperedges (group relationships)
-- **Choir Book Documentation & Architecture Suite** — design_plan_architecture_blueprint, google_auth_setup_guide, improvements_changelog, mass_flow_liturgy_structure, setup_instructions_dev_guide [EXTRACTED 1.00]
+## Communities (31 total, 15 thin omitted)
 
-## Communities (32 total, 17 thin omitted)
-
-### Community 0 - "PPT Mode & Piano Engine"
-Cohesion: 0.06
-Nodes (56): acquirePptWakeLock(), buildPptSectionAnchors(), buildPptSlides(), currentSong(), getActiveViewerFontSize(), getCueAccidentalsPref(), getCueChordMap(), getCueChordText() (+48 more)
-
-### Community 1 - "Song & Setlist Management"
+### Community 0 - "Modals, Diagrams & Trash"
 Cohesion: 0.09
-Nodes (56): autoOrganizeAllSongsByTitle(), cleanSongTitleForDisplay(), closeEditorOverlay(), deleteFromTrashForever(), detectKeyFromBody(), emptyTrashForever(), extractChordsFromBody(), generateGSMA() (+48 more)
+Nodes (66): autoOrganizeAllSongsByTitle(), buildFretboardSVG(), buildKeyboardSVG(), canAccessPersonalLibrary(), cleanSongTitleForDisplay(), closeActiveModal(), deleteFromTrashForever(), downloadGSMA() (+58 more)
 
-### Community 2 - "Chord Charts & GSMA Export"
+### Community 1 - "Song Viewer & Key Finder"
+Cohesion: 0.08
+Nodes (39): currentSong(), findMassPartCue(), getActiveViewerFontSize(), getCueAccidentalsPref(), getCueKeyIdx(), getCueNoteMode(), getCueSemis(), getMassPartCueKey() (+31 more)
+
+### Community 2 - "Core App & Song Metadata"
 Cohesion: 0.06
-Nodes (16): autoAssignFoldersByTitle(), currentSetlist(), findAudioStartOffset(), iconArrowDown(), iconArrowUp(), iconEye(), iconEyeOff(), inferMassPartFromGsmaTitle() (+8 more)
+Nodes (14): autoAssignFoldersByTitle(), currentSetlist(), getCueChordMap(), getCueChordText(), getFreshPptSlideIndex(), iconArrowDown(), iconArrowUp(), iconEye() (+6 more)
 
-### Community 3 - "Core App Controller & Cues"
-Cohesion: 0.11
-Nodes (36): applyFolderTheme(), buildFretboardSVG(), buildKeyboardSVG(), buildSongListRowsHtml(), downloadGSMA(), escapeHtml(), getCurrentViewSectionTitle(), getFolderTheme() (+28 more)
+### Community 3 - "Offline Queue & Delta Sync"
+Cohesion: 0.10
+Nodes (34): applyCloudDeltaDocs(), applyFolderTheme(), clearOfflineDeleteKey(), clearOfflineDirtyKey(), dedupeSongsArray(), delete(), deleteSetlist(), deleteSong() (+26 more)
 
-### Community 4 - "Chord Parser & Liturgical Cues"
+### Community 4 - "Chord, Voice & Cue Parsing"
+Cohesion: 0.14
+Nodes (31): buildPptSlides(), classifyLine(), detectVoiceBlockHeader(), escapeHtml(), extractPriestData(), extractResponseData(), getArrCueClass(), getPsalmSlots() (+23 more)
+
+### Community 5 - "Architecture & Design Docs"
+Cohesion: 0.08
+Nodes (30): Choir Book Pro Architecture & Design Blueprint, Development & Deployment Pipeline (Capacitor, a.bat, g.bat), Dual-Layer Storage Pattern (Local Cache + Cloud Firestore), Information Architecture & Navigation Modules, Meta Documents (meta:categories, meta:massparts), Scalability & Extensibility Roadmap, Setlist / Mass Plan Document Schema (setlist:<uuid>), Song Document Schema (song:<uuid>) (+22 more)
+
+### Community 6 - "Capacitor & Package Config"
 Cohesion: 0.07
 Nodes (25): config, author, dependencies, @capacitor/android, @capacitor/app, @capacitor/cli, @capacitor/core, @capacitor-firebase/authentication (+17 more)
 
-### Community 6 - "Android Google One-Tap Native"
+### Community 8 - "PPT Presentation & Zoom"
+Cohesion: 0.14
+Nodes (24): acquirePptWakeLock(), buildPptSectionAnchors(), getDefaultPptZoom(), getNextPptTheme(), getPptDeviceBucket(), getPptThemeLabel(), getPptZoomPercent(), getSongPptLines() (+16 more)
+
+### Community 9 - "Lyrics OCR & Document Export"
 Cohesion: 0.13
-Nodes (25): classifyLine(), extractPriestData(), extractResponseData(), findMassPartCue(), getMassPartCueKey(), iconCueHide(), iconCueShow(), iconPeopleGroup() (+17 more)
+Nodes (15): blobToBase64(), buildExportBlocks(), buildPptxBlob(), buildPrintableSongHtml(), buildStoredZipBlob(), computePptSlideFontPt(), crc32Bytes(), escHtml() (+7 more)
 
-### Community 7 - "Editor Overlay & UI Icons"
-Cohesion: 0.12
-Nodes (21): _col(), get(), getAll(), getAllSetlists(), getAllSongs(), getArtists(), getCategories(), getCueChords() (+13 more)
+### Community 10 - "Chord Editor & Voice Markers"
+Cohesion: 0.14
+Nodes (21): canEditLiturgicalDialogues(), closeEditorOverlay(), countUniqueFolderSongs(), decodeEditorVoiceMarkers(), encodeEditorVoiceMarkers(), getAllKnownArtists(), getAllKnownPersonalArtists(), iconRedo() (+13 more)
 
-### Community 8 - "OCR Scanner & Sheet Exporter"
+### Community 12 - "Firestore Storage Adapter"
+Cohesion: 0.13
+Nodes (18): _col(), get(), getAllDocsOnce(), getArtists(), getCanonicalUserDocId(), getCategories(), getCueChords(), getCustomCues() (+10 more)
+
+### Community 13 - "Song List & Mass Sections"
 Cohesion: 0.16
-Nodes (9): blobToBase64(), buildExportBlocks(), buildPrintableSongHtml(), escHtml(), isExportChordOrMelodyLine(), isExportLyricSectionHeader(), layoutBlocksForColumn(), triggerBlobDownload() (+1 more)
+Nodes (14): buildSongListRowsHtml(), getActiveScopeKey(), getCurrentViewSectionTitle(), getExpandedSetlistItemsWithLit(), getFilteredSongsForCurrentView(), getLiturgicalDialogueSongs(), getOrderedSongSections(), getViewerSongList() (+6 more)
 
-### Community 9 - "Firestore & Store Persistence"
-Cohesion: 0.19
-Nodes (14): ensureCollectInPsalmCue(), ensureGreatAmenMigration(), getCanonicalUserDocId(), getLastSyncAt(), hydrateInitialState(), loadAll(), normalizeSetlist(), normalizeSong() (+6 more)
+### Community 14 - "Piano Audio & Chord Synthesis"
+Cohesion: 0.21
+Nodes (13): bakeChordAudioBuffer(), chordTones(), ensurePianoAudioBus(), extractChordsFromBody(), findAudioStartOffset(), getGuitarShape(), noteIndex(), parseChordToken() (+5 more)
 
-### Community 11 - "Setlist & Viewer Filtering"
+### Community 17 - "Auth, Login & PPT-Only Role"
 Cohesion: 0.20
-Nodes (11): getActiveScopeKey(), getExpandedSetlistItemsWithLit(), getFilteredSongsForCurrentView(), getLiturgicalDialogueSongs(), getOrderedSongSections(), getViewerSongList(), isSeededDefaultSong(), isSongExcluded() (+3 more)
+Nodes (11): performUserSignOut(), publishMasterUidToCloud(), renderAuthView(), renderSettingsView(), resolveMasterUidFromCloud(), seedIfEmpty(), selectAdapter(), setScreenKeepAwake() (+3 more)
 
-### Community 12 - "PWA Web App Manifest"
-Cohesion: 0.29
-Nodes (10): bakeChordAudioBuffer(), chordTones(), ensurePianoAudioBus(), getGuitarShape(), noteIndex(), parseChordToken(), playPianoChord(), playPianoNote() (+2 more)
-
-### Community 13 - "Android Native Orientation & File Plugin"
+### Community 18 - "PWA Web Manifest"
 Cohesion: 0.20
 Nodes (9): background_color, description, display, icons, name, orientation, short_name, start_url (+1 more)
 
-### Community 15 - "Android MainActivity Bridge"
-Cohesion: 0.28
-Nodes (9): clearOfflineDirtyKey(), delete(), deleteSetlist(), deleteSong(), flushOfflineDirtyQueue(), getOfflineDirtyMap(), markOfflineDirtyKey(), saveSong() (+1 more)
+### Community 19 - "Store Read Helpers"
+Cohesion: 0.29
+Nodes (7): getAll(), getAllSetlists(), getAllSongs(), getSetlist(), getSong(), listSetlists(), listSongs()
 
-### Community 17 - "Architecture & Sync Documentation"
-Cohesion: 0.33
-Nodes (6): Choir Book Pro Architecture Blueprint, Information Architecture & Navigation, Offline-First Storage Engine, Google Auth & One-Tap Integration Guide, Choir Book Pro Improvements & Changelog, Liturgical Mass Order & Cues Structure
-
-### Community 18 - "HTML App Entrypoint & SDKs"
-Cohesion: 0.40
-Nodes (5): Firebase Compat SDK (App, Auth, Firestore), Google Fonts (Manrope, Montserrat, JetBrains Mono), index.html App Entrypoint, PWA & Android Launcher/Splash Icons, Development & Capacitor Setup Instructions
+## Ambiguous Edges - Review These
+- `Android Debug SHA-1 Fingerprint & google-services.json (choirbook-2317)` → `Google Auth Provider, Authorized Domain (127.0.0.1) & Android SHA-1`  [AMBIGUOUS]
+  GOOGLE_AUTH_SETUP.md · relation: semantically_similar_to
 
 ## Knowledge Gaps
-- **15 isolated node(s):** `@capacitor-firebase/authentication`, `@capacitor/android`, `@capacitor/app`, `@capacitor/core`, `@capacitor/screen-orientation` (+10 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 107 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **17 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **9 isolated node(s):** `@capacitor-firebase/authentication`, `@capacitor/android`, `@capacitor/app`, `@capacitor/core`, `@capacitor/screen-orientation` (+4 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 106 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **15 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `renderEditor()` connect `Song & Setlist Management` to `Chord Charts & GSMA Export`, `Core App Controller & Cues`, `Android Google One-Tap Native`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+- **Why does `renderEditor()` connect `Chord Editor & Voice Markers` to `Modals, Diagrams & Trash`, `Core App & Song Metadata`, `Offline Queue & Delta Sync`, `Chord, Voice & Cue Parsing`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **What connects `@capacitor-firebase/authentication`, `@capacitor/android`, `@capacitor/app` to the rest of the system?**
-  _15 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `PPT Mode & Piano Engine` be split into smaller, more focused modules?**
-  _Cohesion score 0.06038961038961039 - nodes in this community are weakly interconnected._
-- **Why does `renderViewer()` connect `PPT Mode & Piano Engine` to `Song & Setlist Management`, `Chord Charts & GSMA Export`, `Core App Controller & Cues`, `Android Google One-Tap Native`, `Setlist & Viewer Filtering`, `PWA Web App Manifest`?**
-  _High betweenness centrality (0.009) - this node is a cross-community bridge._
-- **Should `Song & Setlist Management` be split into smaller, more focused modules?**
-  _Cohesion score 0.08701298701298701 - nodes in this community are weakly interconnected._
-- **Why does `wireModal()` connect `Song & Setlist Management` to `PPT Mode & Piano Engine`, `Chord Charts & GSMA Export`, `Core App Controller & Cues`, `Android Google One-Tap Native`, `Setlist & Viewer Filtering`?**
-  _High betweenness centrality (0.005) - this node is a cross-community bridge._
-- **Should `Chord Charts & GSMA Export` be split into smaller, more focused modules?**
-  _Cohesion score 0.06006006006006006 - nodes in this community are weakly interconnected._
+  _9 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `Modals, Diagrams & Trash` be split into smaller, more focused modules?**
+  _Cohesion score 0.08997668997668998 - nodes in this community are weakly interconnected._
+- **Why does `renderViewer()` connect `Song Viewer & Key Finder` to `Modals, Diagrams & Trash`, `Core App & Song Metadata`, `Chord, Voice & Cue Parsing`, `PPT Presentation & Zoom`, `Chord Editor & Voice Markers`, `Song List & Mass Sections`, `Piano Audio & Chord Synthesis`?**
+  _High betweenness centrality (0.008) - this node is a cross-community bridge._
+- **Should `Song Viewer & Key Finder` be split into smaller, more focused modules?**
+  _Cohesion score 0.0796221322537112 - nodes in this community are weakly interconnected._
+- **Why does `wireModal()` connect `Modals, Diagrams & Trash` to `Song Viewer & Key Finder`, `Core App & Song Metadata`, `Offline Queue & Delta Sync`, `Chord, Voice & Cue Parsing`, `PPT Presentation & Zoom`, `Chord Editor & Voice Markers`, `Song List & Mass Sections`?**
+  _High betweenness centrality (0.004) - this node is a cross-community bridge._
+
+### Low-confidence Hints
+_AMBIGUOUS edges — the extractor was unsure. Verify before acting on these._
+
+- **What is the exact relationship between `Android Debug SHA-1 Fingerprint & google-services.json (choirbook-2317)` and `Google Auth Provider, Authorized Domain (127.0.0.1) & Android SHA-1`?**
+  _Edge tagged AMBIGUOUS (relation: semantically_similar_to) - confidence is low._
