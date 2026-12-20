@@ -1,8 +1,15 @@
-// (2026-07-13) bump cache to v192 for single-read cloud fetch & zero redundant uploads; prev: v191
-const CACHE_NAME = 'songbook-shell-v192';
+// (2026-07-13) bump cache to v193 & precache self-hosted offline fonts; prev: v192
+const CACHE_NAME = 'songbook-shell-v193';
 const SHELL_FILES = [
   './index.html',
+  './css/fonts.css',
   './css/style.css',
+  './fonts/jetbrains-mono-latin-2.woff2',
+  './fonts/jetbrains-mono-latin-ext-1.woff2',
+  './fonts/manrope-latin-10.woff2',
+  './fonts/manrope-latin-ext-11.woff2',
+  './fonts/montserrat-latin-20.woff2',
+  './fonts/montserrat-latin-ext-19.woff2',
   './js/lyrics-tools.js',
   './js/app.js',
   './js/firebase-config.js',
