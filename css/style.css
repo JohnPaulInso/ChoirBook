@@ -2395,3 +2395,258 @@ body.theme-light .ptr-spinner {
   color: var(--accent);
   opacity: 0.75;
 }
+/* (2026-07-13) subtle low-opacity M:/W: marker in editor (no mystery space gap); prev: invisible */
+.ced-voice-pref-dim {
+  opacity: 0.42;
+  font-weight: 700;
+}
+
+/* (2026-07-13) subtle senior-readable Men (light blue) & Women (light pink) voice colors; prev: white only */
+.voice-men,
+.ced-voice-men {
+  color: #bfdbfe !important;
+}
+.voice-women,
+.ced-voice-women {
+  color: #fbcfe8 !important;
+}
+.ppt-overlay.ppt-theme-light .ppt-lyric-line.voice-men {
+  color: #1e40af !important;
+}
+.ppt-overlay.ppt-theme-light .ppt-lyric-line.voice-women {
+  color: #9d174d !important;
+}
+/* (2026-07-13) moderate auto-generated PPT title slide font size; prev: 1.18em */
+.ppt-lyric-line.ppt-title-slide-line {
+  font-size: 0.72em;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+.ppt-overlay.ppt-theme-light .ppt-lyric-line.ppt-title-slide-line {
+  color: #1e293b;
+}
+.voice-part-badge {
+  display: inline-block;
+  font-family: 'Manrope', 'Roboto', sans-serif;
+  font-size: 0.7em;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: 6px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.voice-part-badge.is-men {
+  background: rgba(147, 197, 253, 0.16);
+  color: #bfdbfe;
+  border: 1px solid rgba(147, 197, 253, 0.35);
+}
+.voice-part-badge.is-women {
+  background: rgba(249, 168, 212, 0.16);
+  color: #fbcfe8;
+  border: 1px solid rgba(249, 168, 212, 0.35);
+}
+
+/* (2026-07-13) one-tap PPT button in viewer topbar when horizontal; prev: menu only */
+.viewer-ppt-quick-btn {
+  display: none;
+}
+@media (orientation: landscape), (min-width: 768px) {
+  .viewer-ppt-quick-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* (2026-07-13) match PPT Auto-Next group height (38px) uniformly with topbar pills; prev: taller */
+.ppt-auto-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 38px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 3px 4px;
+}
+.ppt-auto-group.is-running {
+  background: rgba(92, 162, 240, 0.22);
+  border-color: var(--accent);
+}
+.ppt-auto-group .ppt-ctrl-btn {
+  height: 30px !important;
+  padding: 0 10px !important;
+  font-size: 12.5px;
+  border: none !important;
+}
+.ppt-auto-group .ppt-btn-label,
+#ppt-float-toggle .ppt-btn-label {
+  display: inline !important;
+}
+.ppt-auto-sec-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.09);
+  color: inherit;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ppt-auto-sec-val {
+  font-size: 11.5px;
+  font-weight: 700;
+  min-width: 30px;
+  text-align: center;
+  opacity: 0.92;
+}
+@media (max-width: 640px) {
+  .ppt-auto-group { height: 34px; padding: 2px 3px; }
+  .ppt-auto-group .ppt-ctrl-btn { height: 26px !important; padding: 0 8px !important; font-size: 11.5px; }
+  .ppt-auto-sec-btn { width: 24px; height: 24px; }
+}
+
+/* (2026-07-13) floating Messenger-style draggable PPT Prev/Next pill; prev: full-screen tap only */
+.ppt-float-nav {
+  position: absolute;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(17, 19, 24, 0.84);
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  touch-action: none;
+  user-select: none;
+  transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1), top 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+.ppt-float-nav.is-dragging {
+  transition: none !important;
+  opacity: 0.96;
+  border-color: var(--accent);
+}
+.ppt-float-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 18px;
+  font-weight: 800;
+}
+.ppt-float-btn:active {
+  background: var(--accent);
+  color: #111318;
+  transform: scale(0.94);
+}
+.ppt-float-btn:disabled {
+  opacity: 0.3;
+}
+.ppt-float-drag {
+  width: 24px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: grab;
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+
+/* (2026-07-13) scrollable P1-P10 tabs with always-visible + button; prev: clipped 72% max-width */
+.psalm-split-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.psalm-slot-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.psalm-slot-tabs {
+  display: inline-flex;
+  align-items: center;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.psalm-slot-tabs::-webkit-scrollbar { display: none; }
+.psalm-slot-btn {
+  flex-shrink: 0;
+}
+/* (2026-07-13) compact 22px + button matching P1-P4 pill height; prev: 28px circle */
+.psalm-slot-add-btn {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* (2026-07-13) strict view-only UI lockdown for allseasonschoir PPT account; prev: partial */
+body.is-ppt-only-account .fab,
+body.is-ppt-only-account #btn-edit-list,
+body.is-ppt-only-account #btn-edit-list-mode,
+body.is-ppt-only-account #btn-setlist-chips-toggle,
+body.is-ppt-only-account #btn-goto-setlists,
+body.is-ppt-only-account #btn-goto-folders,
+body.is-ppt-only-account #side-add-folder,
+body.is-ppt-only-account #side-add-masspart,
+body.is-ppt-only-account #side-goto-trash,
+body.is-ppt-only-account .folder-act-btn,
+body.is-ppt-only-account .btn-edit-cue,
+body.is-ppt-only-account .fav,
+body.is-ppt-only-account .fav-btn,
+body.is-ppt-only-account .song-fav-star-btn,
+body.is-ppt-only-account .song-drag-handle,
+body.is-ppt-only-account .empty-part-select-btn,
+body.is-ppt-only-account [data-fav],
+body.is-ppt-only-account [data-goto-fav],
+body.is-ppt-only-account [data-cat="Favorites"],
+body.is-ppt-only-account [data-chip-cat="Favorites"],
+body.is-ppt-only-account [data-edit-cue],
+body.is-ppt-only-account [data-assign-part],
+body.is-ppt-only-account [data-open-setlist-chips],
+body.is-ppt-only-account [data-goto-folders],
+body.is-ppt-only-account [data-goto-setlists],
+body.is-ppt-only-account #menu-sort-folders,
+body.is-ppt-only-account #menu-import,
+body.is-ppt-only-account #menu-export {
+  display: none !important;
+}

@@ -713,6 +713,8 @@ function classifyLine(line){
   if(isMelodyNoteLine(line)) return 'melody';
   // (2026-07-13) detect > chord lines with leading spaces; prev: line.startsWith('>')
   if(trimmed.startsWith('>')) return 'chord';
+  // (2026-07-13) classify Men/Women/All headers as section; prev: brackets only
+  if(detectVoiceBlockHeader(trimmed)) return 'section';
   if(/^\[.+\]$/.test(trimmed) || /^\(.+\)$/.test(trimmed)) return 'section';
   // (2026-07-13) detect Koro/Kuro, Roman numerals I-X & verse markers; prev: English only
   if(/^(Intro|Introduction|Verse|Chorus|Cho|Koro|Kuro|Coro|Refrain|Ref|Bridge|Outro|Pre-?Chorus|Post-?Chorus|Interlude|Instrumental|Ending|Coda|Tag|Finale|Stanza|Estropa|Berso|Tugon|Tubag|Antiphon|Antipona|Repeat\s+(?:Chorus|Koro|Kuro|Refrain))[\s.:\-0-9IVX]*$/i.test(trimmed)) return 'section';
@@ -823,6 +825,72 @@ function getArrCueClass(label){
   if(/^end/.test(l)) return 'cue-end';
   return 'cue-main';
 }
+// (2026-07-13) Men/Boys & Women/Girls voice part detection helpers; prev: none
+function detectVoiceBlockHeader(line){
+  const t = String(line || '').trim();
+  if(/^[\[\(]?\s*(?:Men|Boys|Male|Tenor|Bass)\s*[\]\)]?\s*:?\s*$/i.test(t)) return 'men';
+  if(/^[\[\(]?\s*(?:Women|Girls|Female|Soprano|Alto)\s*[\]\)]?\s*:?\s*$/i.test(t)) return 'women';
+  if(/^[\[\(]?\s*(?:All|Everyone|Choir|Tutti|Both)\s*[\]\)]?\s*:?\s*$/i.test(t)) return 'all';
+  return null;
+}
+function extractVoiceLinePrefix(line){
+  const s = String(line || '');
+  let m = /^(\s*)(?:M|B|Men|Boys|Male)\s*:\s*(.+)$/i.exec(s);
+  if(m) return { voice: 'men', text: m[1] + m[2] };
+  m = /^(\s*)(?:W|G|F|Women|Girls|Female)\s*:\s*(.+)$/i.exec(s);
+  if(m) return { voice: 'women', text: m[1] + m[2] };
+  m = /^(\s*)(?:A|All|Both)\s*:\s*(.+)$/i.exec(s);
+  if(m) return { voice: 'all', text: m[1] + m[2] };
+  // (2026-07-13) also recognize zero-width Men/Women markers; prev: M:/W: only
+  if(/^\s*\u200B/.test(s)) return { voice: 'men', text: s.replace(/^(\s*)\u200B/, '$1') };
+  if(/^\s*\u200C/.test(s)) return { voice: 'women', text: s.replace(/^(\s*)\u200C/, '$1') };
+  return null;
+}
+// (2026-07-13) encode/decode start & mid-line M:/W:/F:/A: markers + inline span renderer; prev: line-start only
+const ZW_MEN = '\u200B';
+const ZW_WOMEN = '\u200C';
+const ZW_ALL = '\u200D';
+const INLINE_VOICE_TAG_RE = /(^|\s)(?:(M|B|Men|Boys|Male)|(W|F|G|Women|Girls|Female)|(A|All|Both)):(?:\s+|(?=[(\[\"']))/gi;
+function encodeEditorVoiceMarkers(text){
+  if(!text) return '';
+  return String(text).split('\n').map(ln => {
+    if(/^\s*>/.test(ln)) return ln;
+    return ln.replace(INLINE_VOICE_TAG_RE, (full, sp, isM, isW, isA) => {
+      if(isM) return sp + ZW_MEN;
+      if(isW) return sp + ZW_WOMEN;
+      return sp + ZW_ALL;
+    });
+  }).join('\n');
+}
+function decodeEditorVoiceMarkers(text){
+  if(!text) return '';
+  return String(text)
+    .replace(/\u200B/g, 'M: ')
+    .replace(/\u200C/g, 'W: ')
+    .replace(/\u200D/g, 'A: ');
+}
+function renderInlineVoiceHtml(line, baseVoice, formatChunk, isEditor){
+  const raw = String(line || '');
+  const encoded = isEditor ? raw : encodeEditorVoiceMarkers(raw);
+  const re = /[\u200B\u200C\u200D]/g;
+  let curVoice = baseVoice || null;
+  let last = 0, out = '', m;
+  const wrap = (chunk, v)=>{
+    if(!chunk) return '';
+    const inner = formatChunk ? formatChunk(chunk) : escapeHtml(chunk);
+    if(v === 'men') return `<span class="${isEditor ? 'ced-voice-men' : 'voice-men'}">${inner}</span>`;
+    if(v === 'women') return `<span class="${isEditor ? 'ced-voice-women' : 'voice-women'}">${inner}</span>`;
+    return inner;
+  };
+  while((m = re.exec(encoded))){
+    if(m.index > last) out += wrap(encoded.slice(last, m.index), curVoice);
+    if(isEditor) out += m[0];
+    curVoice = m[0] === ZW_MEN ? 'men' : (m[0] === ZW_WOMEN ? 'women' : null);
+    last = m.index + 1;
+  }
+  if(last < encoded.length) out += wrap(encoded.slice(last), curVoice);
+  return out;
+}
 function renderArrCueChip(label){
   const clean = String(label || '').replace(/\s+/g, ' ').trim();
   return `<span class="arr-cue-chip ${getArrCueClass(clean)}">${escapeHtml(clean)}</span>`;
@@ -929,6 +997,24 @@ const LocalAdapter = {
     const v = localStorage.getItem(key);
     return v===null ? null : {key, value:v};
   },
+  // (2026-07-13) fetch entire user data collection in 1 single snapshot; prev: 10+ separate reads
+  async getAllDocsOnce(){
+    try{
+      const snap = await this._col().get();
+      const map = {};
+      snap.docs.forEach(d => {
+        const val = d.data() && d.data().value;
+        if(val !== undefined && val !== null){
+          map[d.id] = val;
+          LocalAdapter.set(d.id, val);
+        }
+      });
+      return map;
+    }catch(e){
+      console.error('Firestore getAllDocsOnce failed', e);
+      return null;
+    }
+  },
   async getAll(prefix){
     const out = [];
     for(let i=0;i<localStorage.length;i++){
@@ -988,8 +1074,49 @@ const ClaudeAdapter = {
 function getLastSyncAt(){ return parseInt(localStorage.getItem('cbp_last_synced_at') || '0', 10); }
 function setLastSyncAt(ts){ localStorage.setItem('cbp_last_synced_at', String(ts || Date.now())); }
 
-// (2026-07-13) match authenticated firebase uid for firestore; prev: cached uid
+// (2026-07-13) PPT-only choir member check & cloud master UID lookup; prev: auth uid only
+function isPptOnlyUser(){
+  try{ if(localStorage.getItem('cbp_ppt_only_mode') === '1') return true; }catch(e){}
+  const u = firebaseUser || state.user;
+  if(!u) return false;
+  if(u.role === 'ppt-only') return true;
+  const em = (u.email || '').toLowerCase().trim();
+  return em === 'allseasonschoir' || em === 'allseasonschoir@choirbookpro.local';
+}
+function syncPptOnlyBodyClass(){
+  if(typeof document !== 'undefined' && document.body){
+    document.body.classList.toggle('is-ppt-only-account', isPptOnlyUser());
+  }
+}
+async function publishMasterUidToCloud(uid){
+  if(!FIREBASE_READY || !uid || uid === 'user_johnpaulinso_master') return;
+  try{
+    localStorage.setItem('cbp_master_google_uid', uid);
+    await firebase.firestore().collection('app_meta').doc('master_account').set({
+      masterUid: uid,
+      email: 'johnpaulinso123@gmail.com',
+      updatedAt: Date.now()
+    }, { merge: true });
+  }catch(e){}
+}
+async function resolveMasterUidFromCloud(){
+  const cached = localStorage.getItem('cbp_master_google_uid');
+  if(FIREBASE_READY){
+    try{
+      const snap = await firebase.firestore().collection('app_meta').doc('master_account').get();
+      if(snap && snap.exists && snap.data() && snap.data().masterUid){
+        const uid = snap.data().masterUid;
+        localStorage.setItem('cbp_master_google_uid', uid);
+        return uid;
+      }
+    }catch(e){}
+  }
+  return cached || 'user_johnpaulinso_master';
+}
 function getCanonicalUserDocId(user){
+  if(user && user.role === 'ppt-only'){
+    return user.firebaseUid || user.uid || localStorage.getItem('cbp_master_google_uid') || 'user_johnpaulinso_master';
+  }
   if(FIREBASE_READY && firebase.auth && firebase.auth().currentUser){
     return firebase.auth().currentUser.uid;
   }
@@ -1002,21 +1129,31 @@ const FirestoreAdapter = {
     const docId = getCanonicalUserDocId(firebaseUser);
     return firebase.firestore().collection('users').doc(docId).collection('data');
   },
+  // (2026-07-13) force server source + 60s skew buffer so offline->online never reads stale cache; prev: cache get
   async getUpdatedSince(lastTs){
     try{
       let ref = this._col();
       if(lastTs && lastTs > 0){
-        ref = ref.where('updatedAt', '>', lastTs);
+        const safeSince = Math.max(0, lastTs - 60000);
+        ref = ref.where('updatedAt', '>', safeSince);
       }
-      const snap = await ref.get();
+      let snap;
+      try{
+        snap = await ref.get({ source: 'server' });
+      }catch(srvErr){
+        if(typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+        snap = await ref.get();
+      }
+      const dirtyMap = getOfflineDirtyMap();
       const docs = snap.docs.map(d => ({ key: d.id, value: d.data().value, updatedAt: d.data().updatedAt || 0 }));
       docs.forEach(item => {
+        if(dirtyMap[item.key]) return;
         if(item.value !== null && item.value !== undefined) LocalAdapter.set(item.key, item.value);
       });
       return docs;
     }catch(e){
       console.warn('Timestamp sync fallback', e);
-      return [];
+      return null;
     }
   },
   async list(prefix){
@@ -1048,8 +1185,9 @@ const FirestoreAdapter = {
       return LocalAdapter.getAll(prefix);
     }
   },
-  // (2026-07-13) queue offline writes & flush when online; prev: direct set
+  // (2026-07-13) block Firestore writes for read-only PPT choir account; prev: always wrote
   async set(key, value){
+    if(isPptOnlyUser()) return {key, value};
     LocalAdapter.set(key, value);
     markOfflineDirtyKey(key);
     if(typeof navigator !== 'undefined' && navigator.onLine === false) return {key, value};
@@ -1059,10 +1197,21 @@ const FirestoreAdapter = {
     }catch(e){ console.error('Firestore set failed', e); }
     return {key, value};
   },
+  // (2026-07-13) block Firestore deletes for read-only PPT choir account; prev: always deleted
   async delete(key){
+    if(isPptOnlyUser()) return {key, deleted:false};
     LocalAdapter.delete(key);
     clearOfflineDirtyKey(key);
-    try{ await this._col().doc(key).delete(); }catch(e){}
+    if(typeof navigator !== 'undefined' && navigator.onLine === false){
+      markOfflineDeleteKey(key);
+      return {key, deleted:true};
+    }
+    try{
+      await this._col().doc(key).delete();
+      clearOfflineDeleteKey(key);
+    }catch(e){
+      markOfflineDeleteKey(key);
+    }
     return {key, deleted:true};
   }
 };
@@ -1087,9 +1236,121 @@ function clearOfflineDirtyKey(key){
     }
   }catch(e){}
 }
+// (2026-07-13) track offline deletes, push-time updatedAt, dedupe & auto-pull on online; prev: push-only
+function getOfflineDeleteMap(){
+  try{ return JSON.parse(localStorage.getItem('cbp_offline_deletes') || '{}') || {}; }catch(e){ return {}; }
+}
+function markOfflineDeleteKey(key){
+  try{
+    const m = getOfflineDeleteMap();
+    m[key] = Date.now();
+    localStorage.setItem('cbp_offline_deletes', JSON.stringify(m));
+  }catch(e){}
+}
+function clearOfflineDeleteKey(key){
+  try{
+    const m = getOfflineDeleteMap();
+    if(m[key]){
+      delete m[key];
+      localStorage.setItem('cbp_offline_deletes', JSON.stringify(m));
+    }
+  }catch(e){}
+}
+function dedupeSongsArray(list){
+  if(!Array.isArray(list)) return [];
+  const byId = new Map();
+  for(const raw of list){
+    if(!raw || !raw.id) continue;
+    const prev = byId.get(raw.id);
+    if(!prev || (raw.updatedAt || 0) >= (prev.updatedAt || 0)){
+      byId.set(raw.id, raw);
+    }
+  }
+  const byTitleKey = new Map();
+  const result = [];
+  for(const s of byId.values()){
+    const lib = isPersonalSong(s) ? 'personal' : 'mass';
+    const normTitle = String(s.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const isCopy = /\(copy(?:\s*\d*)?\)$/i.test(normTitle);
+    if(!normTitle || isCopy){
+      result.push(s);
+      continue;
+    }
+    const tk = lib + '::' + normTitle;
+    const existingIdx = byTitleKey.get(tk);
+    if(existingIdx === undefined){
+      byTitleKey.set(tk, result.length);
+      result.push(s);
+    } else {
+      const existing = result[existingIdx];
+      const keepNew = (s.updatedAt || 0) > (existing.updatedAt || 0) ||
+        ((s.updatedAt || 0) === (existing.updatedAt || 0) && String(s.body || '').length > String(existing.body || '').length);
+      if(keepNew) result[existingIdx] = s;
+    }
+  }
+  return result;
+}
+function applyCloudDeltaDocs(docs){
+  if(!Array.isArray(docs) || docs.length === 0) return false;
+  const dirtyMap = getOfflineDirtyMap();
+  const delMap = getOfflineDeleteMap();
+  let changed = false;
+  docs.forEach(item => {
+    const k = item.key;
+    if(!k || dirtyMap[k] || delMap[k]) return;
+    if(k.startsWith('song:')){
+      try{
+        const s = normalizeSong(JSON.parse(item.value));
+        const idx = state.songs.findIndex(x=>x.id===s.id);
+        if(idx >= 0){
+          if((s.updatedAt || 0) >= (state.songs[idx].updatedAt || 0)) state.songs[idx] = s;
+        } else {
+          state.songs.push(s);
+        }
+        changed = true;
+      }catch(e){}
+    } else if(k.startsWith('setlist:')){
+      if(isPptOnlyUser()) return;
+      try{
+        const sl = normalizeSetlist(JSON.parse(item.value));
+        const idx = state.setlists.findIndex(x=>x.id===sl.id);
+        if(idx >= 0) state.setlists[idx] = sl; else state.setlists.push(sl);
+        changed = true;
+      }catch(e){}
+    } else if(k === 'meta:categories'){
+      try{ state.categories = JSON.parse(item.value) || state.categories; changed = true; }catch(e){}
+    } else if(k === 'meta:personalCategories'){
+      try{ state.personalCategories = JSON.parse(item.value) || state.personalCategories; changed = true; }catch(e){}
+    } else if(k === 'meta:personalArtists'){
+      try{ state.savedPersonalArtists = JSON.parse(item.value) || state.savedPersonalArtists; changed = true; }catch(e){}
+    } else if(k === 'meta:massparts'){
+      try{ state.massParts = JSON.parse(item.value) || state.massParts; changed = true; }catch(e){}
+    } else if(k === 'meta:folderColors'){
+      try{ state.folderColors = JSON.parse(item.value) || {}; applyFolderTheme(state.filterCat); changed = true; }catch(e){}
+    } else if(k === 'meta:cueChordsV2' || k === 'meta:cueChords'){
+      try{ state.cueChords = JSON.parse(item.value) || {}; changed = true; }catch(e){}
+    } else if(k === 'meta:customCues'){
+      try{ state.customCues = JSON.parse(item.value) || {}; changed = true; }catch(e){}
+    }
+  });
+  if(changed){
+    state.songs = dedupeSongsArray(state.songs);
+  }
+  return changed;
+}
 async function flushOfflineDirtyQueue(){
+  if(isPptOnlyUser()) return;
   if(!FIREBASE_READY || !firebaseUser) return;
   if(typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  // Flush queued deletes first
+  const delMap = getOfflineDeleteMap();
+  for(const dk of Object.keys(delMap)){
+    try{
+      await FirestoreAdapter._col().doc(dk).delete();
+      clearOfflineDeleteKey(dk);
+    }catch(e){}
+  }
+  // Flush queued writes with current online push timestamp so all other devices see them
   const m = getOfflineDirtyMap();
   const keys = Object.keys(m);
   if(keys.length === 0) return;
@@ -1097,7 +1358,8 @@ async function flushOfflineDirtyQueue(){
     const val = localStorage.getItem(k);
     if(val !== null){
       try{
-        await FirestoreAdapter._col().doc(k).set({ value: val, updatedAt: m[k] || Date.now() });
+        const pushNow = Date.now();
+        await FirestoreAdapter._col().doc(k).set({ value: val, updatedAt: pushNow });
         clearOfflineDirtyKey(k);
       }catch(e){}
     } else {
@@ -1105,8 +1367,38 @@ async function flushOfflineDirtyQueue(){
     }
   }
 }
+let _lastCloudReconnectSyncAt = 0;
+async function syncNowFromCloud(force){
+  if(!FIREBASE_READY || !firebaseUser) return;
+  if(typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const now = Date.now();
+  if(!force && (now - _lastCloudReconnectSyncAt) < 6000) return;
+  _lastCloudReconnectSyncAt = now;
+  try{
+    await flushOfflineDirtyQueue();
+    const lastSync = getLastSyncAt();
+    const updatedDocs = await FirestoreAdapter.getUpdatedSince(lastSync);
+    if(Array.isArray(updatedDocs)){
+      const changed = applyCloudDeltaDocs(updatedDocs);
+      setLastSyncAt(Date.now());
+      if(changed && !state.modal && state.view !== 'editor') render();
+    }
+    if(typeof startRealtimeSync === 'function' && !realtimeUnsub){
+      startRealtimeSync();
+    }
+  }catch(e){
+    console.warn('Reconnect sync notice:', e);
+  }
+}
 if(typeof window !== 'undefined'){
-  window.addEventListener('online', ()=>{ flushOfflineDirtyQueue().catch(()=>{}); });
+  window.addEventListener('online', ()=>{
+    setTimeout(()=>{ syncNowFromCloud(true).catch(()=>{}); }, 450);
+  });
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState === 'visible' && navigator.onLine !== false){
+      syncNowFromCloud(false).catch(()=>{});
+    }
+  });
 }
 
 let adapter = HAS_CLAUDE_STORAGE ? ClaudeAdapter : LocalAdapter;
@@ -1142,9 +1434,13 @@ const Store = {
     }
     return songs;
   },
-  // (2026-07-13) mark song dirty for offline-to-cloud flush; prev: adapter only
+  // (2026-07-13) stamp updatedAt & always mark dirty until cloud confirms; prev: local only
   async saveSong(song){
-    if(adapter === LocalAdapter) markOfflineDirtyKey('song:'+song.id);
+    if(isPptOnlyUser()) return;
+    if(song && typeof song === 'object') song.updatedAt = Date.now();
+    if(adapter === LocalAdapter || (typeof navigator !== 'undefined' && navigator.onLine === false)){
+      markOfflineDirtyKey('song:'+song.id);
+    }
     await adapter.set('song:'+song.id, JSON.stringify(song));
   },
   async deleteSong(id){ await adapter.delete('song:'+id); },
@@ -2058,6 +2354,9 @@ const state = {
   pptLinesPerSlide: 2,
   pptZooms: (function(){ try{ const raw = localStorage.getItem('meta:pptZooms'); const parsed = raw ? JSON.parse(raw) : {}; return (parsed && typeof parsed === 'object') ? parsed : {}; }catch(e){ return {}; } })(),
   pptSlideIndex: 0,
+  pptAutoNext: false,
+  pptAutoSecPerLine: (function(){ try{ return Math.max(2, Math.min(12, parseInt(localStorage.getItem('ui:pptAutoSecPerLine'), 10) || 4)); }catch(e){ return 4; } })(),
+  pptFloatNav: (function(){ try{ return localStorage.getItem('ui:pptFloatNav') === '1'; }catch(e){ return false; } })(),
   // (2026-07-13) state for Psalm slots and split panel; prev: none
   psalmActiveSlot: 0,
   psalmMiniSlideIndex: 0,
@@ -2303,7 +2602,8 @@ async function loadAll(){
     }
     applyFolderTheme(state.filterCat);
     if(cachedSetlists && cachedSetlists.length > 0){
-      state.setlists = cachedSetlists.map(it=>{
+      // (2026-07-13) keep setlists empty for PPT-only choir account; prev: loaded cache
+      state.setlists = isPptOnlyUser() ? [] : cachedSetlists.map(it=>{
         try{ return normalizeSetlist(JSON.parse(it.value)); }catch(e){ return null; }
       }).filter(Boolean);
       // (2026-07-13) apply cached custom setlist order; prev: unordered
@@ -2346,62 +2646,54 @@ async function loadAll(){
     await flushOfflineDirtyQueue();
     const lastSync = getLastSyncAt();
     if(lastSync > 0 && state.songs && state.songs.length > 0 && FirestoreAdapter.getUpdatedSince){
+      // (2026-07-13) apply full delta docs + dedupe & only advance lastSync on server response; prev: songs/setlists only
       const updatedDocs = await FirestoreAdapter.getUpdatedSince(lastSync);
-      if(updatedDocs.length > 0){
-        let dirty = false;
-        updatedDocs.forEach(item => {
-          if(item.key.startsWith('song:')){
-            try{
-              const s = normalizeSong(JSON.parse(item.value));
-              const idx = state.songs.findIndex(x=>x.id===s.id);
-              if(idx >= 0) state.songs[idx] = s; else state.songs.push(s);
-              dirty = true;
-            }catch(e){}
-          } else if(item.key.startsWith('setlist:')){
-            try{
-              const sl = normalizeSetlist(JSON.parse(item.value));
-              const idx = state.setlists.findIndex(x=>x.id===sl.id);
-              if(idx >= 0) state.setlists[idx] = sl; else state.setlists.push(sl);
-              dirty = true;
-            }catch(e){}
-          }
-        });
+      if(Array.isArray(updatedDocs)){
+        const dirty = applyCloudDeltaDocs(updatedDocs);
+        setLastSyncAt(Date.now());
         if(dirty) render();
       }
-      setLastSyncAt(Date.now());
       // (2026-07-13) run bundled GSMA sync even on fast incremental load; prev: skipped
       syncBundledGSMA();
       return;
     }
     // (2026-07-13) extend cloud data fetch timeout to 8000ms; prev: 2500ms timeout
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000));
-    // (2026-07-13) hydrate personal folders & artists from cloud; prev: mass only
-    Store.getPersonalCategories().then(pc => {
-      if(Array.isArray(pc) && pc.length > 0){
-        state.personalCategories = pc;
-        LocalAdapter.save('meta:personalCategories', pc);
-      }
-    }).catch(()=>{});
-    Store.getPersonalArtists().then(pa => {
-      if(Array.isArray(pa)){
-        state.savedPersonalArtists = pa;
-        LocalAdapter.save('meta:personalArtists', pa);
-      }
-    }).catch(()=>{});
-    const dataFetch = Promise.all([
-      Store.getAllSongs(),
-      Store.getCategories(),
-      Store.getMassParts(),
-      Store.getAllSetlists(),
-      Store.getFolderColors(),
-      Store.getCueChords(),
-      // (2026-07-13) fetch trash bin items from Store; prev: none
-      Store.getTrash(),
-      Store.getCustomCues(),
-      Store.getArtists(),
-      Store.getPptZooms()
-    ]);
-    const [rawSongs, cats, parts, rawSetlists, fColors, cChords, remoteTrash, cCues, remoteArtists, remotePptZooms] = await Promise.race([dataFetch, timeout]);
+    // (2026-07-13) hydrate entire account in 1 single Firestore read instead of 12 reads; prev: 12 parallel reads
+    let rawSongs, cats, parts, rawSetlists, fColors, cChords, remoteTrash, cCues, remoteArtists, remotePptZooms;
+    if(adapter === FirestoreAdapter && FirestoreAdapter.getAllDocsOnce){
+      const allMap = await Promise.race([FirestoreAdapter.getAllDocsOnce(), timeout]);
+      if(!allMap) throw new Error('cloud_fetch_failed');
+      const parseDoc = (k, fb)=>{ try{ return allMap[k] ? JSON.parse(allMap[k]) : fb; }catch(e){ return fb; } };
+      rawSongs = Object.keys(allMap).filter(k=>k.startsWith('song:')).map(k=>parseDoc(k, null)).filter(Boolean);
+      rawSetlists = Object.keys(allMap).filter(k=>k.startsWith('setlist:')).map(k=>parseDoc(k, null)).filter(Boolean);
+      cats = parseDoc('meta:categories', []);
+      parts = parseDoc('meta:massparts', []);
+      fColors = parseDoc('meta:folderColors', {});
+      cChords = parseDoc('meta:cueChordsV2', null) || parseDoc('meta:cueChords', {});
+      remoteTrash = parseDoc('meta:trash', []);
+      cCues = parseDoc('meta:customCues', {});
+      remoteArtists = parseDoc('meta:artists', []);
+      remotePptZooms = parseDoc('meta:pptZooms', {});
+      const pc = parseDoc('meta:personalCategories', null);
+      if(Array.isArray(pc) && pc.length > 0) state.personalCategories = pc;
+      const pa = parseDoc('meta:personalArtists', null);
+      if(Array.isArray(pa)) state.savedPersonalArtists = pa;
+    } else {
+      const dataFetch = Promise.all([
+        Store.getAllSongs(),
+        Store.getCategories(),
+        Store.getMassParts(),
+        Store.getAllSetlists(),
+        Store.getFolderColors(),
+        Store.getCueChords(),
+        Store.getTrash(),
+        Store.getCustomCues(),
+        Store.getArtists(),
+        Store.getPptZooms()
+      ]);
+      [rawSongs, cats, parts, rawSetlists, fColors, cChords, remoteTrash, cCues, remoteArtists, remotePptZooms] = await Promise.race([dataFetch, timeout]);
+    }
     if(remotePptZooms && typeof remotePptZooms === 'object' && Object.keys(remotePptZooms).length > 0){
       state.pptZooms = Object.assign({}, state.pptZooms || {}, remotePptZooms);
       LocalAdapter.set('meta:pptZooms', JSON.stringify(state.pptZooms));
@@ -2470,7 +2762,10 @@ async function loadAll(){
       if(dirtyCustom) Store.saveCustomCues(state.customCues).catch(()=>{});
     }
     applyFolderTheme(state.filterCat);
-    if(rawSetlists){
+    // (2026-07-13) exclude setlists/songlists for PPT-only choir account; prev: loaded all
+    if(isPptOnlyUser()){
+      state.setlists = [];
+    } else if(rawSetlists){
       state.setlists = rawSetlists.map(normalizeSetlist);
       // (2026-07-13) apply remote custom setlist order; prev: unordered
       try{
@@ -2871,7 +3166,8 @@ async function performUserSignOut(){
     const toRemove = [];
     for(let i=0; i<localStorage.length; i++){
       const k = localStorage.key(i);
-      if(k && (k.startsWith('song:') || k.startsWith('setlist:') || k.startsWith('meta:') || k.startsWith('cbp_') || k.startsWith('choirbook_') || k.startsWith('ui:'))){
+      // (2026-07-13) preserve cbp_master_google_uid on signout so manual/choir logins resolve UID; prev: wiped
+      if(k && k !== 'cbp_master_google_uid' && (k.startsWith('song:') || k.startsWith('setlist:') || k.startsWith('meta:') || k.startsWith('cbp_') || k.startsWith('choirbook_') || k.startsWith('ui:'))){
         toRemove.push(k);
       }
     }
@@ -2893,6 +3189,7 @@ async function performUserSignOut(){
   state.filterSetlistId = null;
   state.filterFlag = null;
   state.user = null;
+  syncPptOnlyBodyClass();
   selectAdapter();
   if(unsubscribeSnapshot){ unsubscribeSnapshot(); unsubscribeSnapshot = null; }
   if(FIREBASE_READY && firebase.auth){
@@ -2921,17 +3218,22 @@ function renderAuthView(){
           <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
           <span>Continue with Google</span>
         </button>
-        <!-- (2026-07-13) hide manual email login form; prev: visible form -->
-        <div class="auth-divider" style="display:none;"><span>OR WITH EMAIL</span></div>
-        <form class="auth-form" id="auth-email-form" style="display:none;" onsubmit="return false;">
-          <input type="email" class="auth-input" id="auth-email" placeholder="Email address" autocomplete="email"/>
-          <input type="password" class="auth-input" id="auth-password" placeholder="Password" autocomplete="current-password"/>
+        <!-- (2026-07-13) visible username/email & password login form; prev: hidden -->
+        <div class="auth-divider"><span>OR WITH USERNAME / EMAIL</span></div>
+        <form class="auth-form" id="auth-email-form" onsubmit="return false;">
+          <input type="text" class="auth-input" id="auth-email" placeholder="Username or email" autocomplete="username"/>
+          <!-- (2026-07-13) password visibility eye toggle & remove guest button; prev: plain input + guest -->
+          <div style="position:relative;display:flex;align-items:center;">
+            <input type="password" class="auth-input" id="auth-password" placeholder="Password" autocomplete="current-password" style="width:100%;padding-right:42px;"/>
+            <button type="button" id="btn-toggle-auth-pass" aria-label="Show password" title="Show / Hide password" style="position:absolute;right:8px;width:30px;height:30px;border:none;background:transparent;color:var(--text-dim);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border-radius:8px;">
+              <svg id="auth-pass-eye-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
           <div class="auth-actions">
-            <button type="submit" class="btn btn-primary" id="btn-email-signin">Sign In</button>
+            <button type="submit" class="btn btn-primary" id="btn-email-signin" style="flex:1;">Sign In</button>
             <button type="button" class="btn btn-secondary" id="btn-email-signup">Register</button>
           </div>
         </form>
-        <button type="button" class="auth-guest-btn" id="btn-guest-signin">Continue as Guest (Offline Mode) &rarr;</button>
       </div>
     </div>
   `;
@@ -2983,9 +3285,10 @@ function renderAuthView(){
   }
 
   // (2026-07-13) enforce real auth & per-user data isolation; prev: auto-login bypass
+  // (2026-07-13) map jpinso2317 username to johnpaulinso123@gmail.com master; prev: emails only
   const isMasterAlias = (email)=>{
     const e = (email || '').toLowerCase().trim();
-    return e === 'johnpaulinso123@gmail.com' || e === 'johnpaulinso2317@gmail.com';
+    return e === 'jpinso2317' || e === 'johnpaulinso123@gmail.com' || e === 'johnpaulinso2317@gmail.com';
   };
 
   const transitionToApp = (user)=>{
@@ -2996,18 +3299,23 @@ function renderAuthView(){
     // (2026-07-13) preserve local cache and resolve google uid; prev: wiped cache
     const realAuthUid = (FIREBASE_READY && firebase.auth && firebase.auth().currentUser ? firebase.auth().currentUser.uid : null) || (user && user.uid && user.uid !== 'user_johnpaulinso_master' ? user.uid : null);
     if(realAuthUid && isMaster){
-      localStorage.setItem('cbp_master_google_uid', realAuthUid);
+      publishMasterUidToCloud(realAuthUid);
     }
-    const docId = realAuthUid || (isMaster ? (localStorage.getItem('cbp_master_google_uid') || 'user_johnpaulinso_master') : ((firebaseUser && firebaseUser.uid) || 'user_' + finalEmail.replace(/[^a-zA-Z0-9_-]/g, '_')));
+    const isPptRole = !!(user && user.role === 'ppt-only');
+    const docId = isPptRole
+      ? (user.firebaseUid || user.uid || localStorage.getItem('cbp_master_google_uid') || 'user_johnpaulinso_master')
+      : (realAuthUid || (isMaster ? (localStorage.getItem('cbp_master_google_uid') || 'user_johnpaulinso_master') : ((firebaseUser && firebaseUser.uid) || 'user_' + finalEmail.replace(/[^a-zA-Z0-9_-]/g, '_'))));
 
     const sessionObj = {
       uid: docId,
-      firebaseUid: realAuthUid || docId,
+      firebaseUid: isPptRole ? docId : (realAuthUid || docId),
       email: finalEmail,
       displayName: (firebaseUser && firebaseUser.displayName) || (finalEmail ? finalEmail.split('@')[0] : 'Choir Member'),
       photoURL: (firebaseUser && firebaseUser.photoURL) || '',
+      role: isPptRole ? 'ppt-only' : 'standard',
       isAnonymous: false
     };
+    syncPptOnlyBodyClass();
     // (2026-07-13) sync sessionObj to state.user & storage; prev: firebaseUser only
     firebaseUser = sessionObj;
     state.user = sessionObj;
@@ -3152,6 +3460,18 @@ function renderAuthView(){
   const emailForm = document.getElementById('auth-email-form');
   const emailInp = document.getElementById('auth-email');
   const passInp = document.getElementById('auth-password');
+  // (2026-07-13) wire password visibility toggle button; prev: none
+  const togglePassBtn = document.getElementById('btn-toggle-auth-pass');
+  if(togglePassBtn && passInp){
+    togglePassBtn.onclick = ()=>{
+      const showing = passInp.type === 'text';
+      passInp.type = showing ? 'password' : 'text';
+      togglePassBtn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+      togglePassBtn.innerHTML = showing
+        ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+    };
+  }
 
   if(emailForm){
     emailForm.onsubmit = async (ev)=>{
@@ -3163,45 +3483,52 @@ function renderAuthView(){
         showAuthError('Please enter both email and password.');
         return;
       }
-      // (2026-07-13) accept 12345 & @Jpinso2317 for master accounts; prev: single pass
-      const isMaster = isMasterAlias(email);
-      const savedPass = localStorage.getItem('cbp_user_password_' + email);
-      const isMasterPass = isMaster && (password === '12345' || password === '@Jpinso2317' || password === 'ChoirBook2026!' || (savedPass && password === savedPass));
-
-      // (2026-07-13) link google uid & silent sync for master pass; prev: hardcoded master
-      if(isMasterPass){
-        try{
-          const cred = await firebase.auth().signInWithEmailAndPassword(email, password);
-          if(cred && cred.user){
-            localStorage.setItem('cbp_master_google_uid', cred.user.uid);
-            transitionToApp(cred.user);
-            return;
+      // (2026-07-13) auth allseasonschoir against Firebase so Firestore rules allow reading master songs; prev: unauthenticated
+      if(email === 'allseasonschoir' && password.toLowerCase() === 'allseasonschoir'){
+        try{ localStorage.setItem('cbp_ppt_only_mode', '1'); }catch(e){}
+        let authedUid = null;
+        if(FIREBASE_READY && firebase.auth){
+          for(const tryPass of ['@Jpinso2317', '12345']){
+            try{
+              const cred = await firebase.auth().signInWithEmailAndPassword('johnpaulinso123@gmail.com', tryPass);
+              if(cred && cred.user){ authedUid = cred.user.uid; break; }
+            }catch(e){}
           }
-        }catch(ignored){}
-
-        if(NativeGoogleOneTap && typeof NativeGoogleOneTap.signIn === 'function'){
-          NativeGoogleOneTap.signIn().then(async (res)=>{
-            if(res && res.idToken && FIREBASE_READY && firebase.auth){
-              try{
-                const gCred = firebase.auth.GoogleAuthProvider.credential(res.idToken);
-                const userCred = await firebase.auth().signInWithCredential(gCred);
-                if(userCred && userCred.user){
-                  localStorage.setItem('cbp_master_google_uid', userCred.user.uid);
-                  try{ await userCred.user.updatePassword('12345'); }catch(e){}
-                  transitionToApp(userCred.user);
-                }
-              }catch(e){}
-            }
-          }).catch(()=>{});
         }
-
-        const cachedUid = localStorage.getItem('cbp_master_google_uid');
+        const masterUid = authedUid || (await resolveMasterUidFromCloud());
+        state.libraryMode = 'mass';
+        state.setlists = [];
+        try{ localStorage.setItem('ui:libraryMode', 'mass'); }catch(e){}
         transitionToApp({
-          uid: cachedUid || 'user_johnpaulinso_master',
-          firebaseUid: cachedUid || 'user_johnpaulinso_master',
-          email: email,
-          displayName: 'John Paul Inso'
+          uid: masterUid,
+          firebaseUid: masterUid,
+          email: 'allseasonschoir',
+          displayName: 'All Seasons Choir',
+          role: 'ppt-only'
         });
+        return;
+      }
+      try{ localStorage.removeItem('cbp_ppt_only_mode'); }catch(e){}
+
+      const resolvedEmail = (email === 'jpinso2317') ? 'johnpaulinso123@gmail.com' : email;
+      const isMaster = isMasterAlias(email);
+      const savedPass = localStorage.getItem('cbp_user_password_' + resolvedEmail);
+      const isMasterPass = isMaster && (password === '@Jpinso2317' || password === '12345' || password === 'ChoirBook2026!' || (savedPass && password === savedPass));
+
+      // (2026-07-13) sign into real Firebase Auth UID for manual master login; prev: fell back unauthenticated
+      if(isMasterPass){
+        const tryPasswords = Array.from(new Set([password, '@Jpinso2317', '12345']));
+        for(const p of tryPasswords){
+          try{
+            const cred = await firebase.auth().signInWithEmailAndPassword(resolvedEmail, p);
+            if(cred && cred.user){
+              publishMasterUidToCloud(cred.user.uid);
+              transitionToApp(cred.user);
+              return;
+            }
+          }catch(ignored){}
+        }
+        showAuthError('Please sign in once with "Continue with Google" first so your password is linked to your cloud account.');
         return;
       }
 
@@ -3600,6 +3927,12 @@ function parseGSMA(text, overrideFolder){
       if(typeof cbpMeta.pptSlideIndex === 'number') parsedSong.pptSlideIndex = cbpMeta.pptSlideIndex;
       if(typeof cbpMeta.psalmLyrics === 'string') parsedSong.psalmLyrics = cbpMeta.psalmLyrics;
       if(Array.isArray(cbpMeta.psalmSlots)) parsedSong.psalmSlots = cbpMeta.psalmSlots;
+      // (2026-07-13) restore preferFlats, excludedFolders, psalmMiniFontSizes & timestamps; prev: omitted
+      if(typeof cbpMeta.preferFlats === 'boolean') parsedSong.preferFlats = cbpMeta.preferFlats;
+      if(Array.isArray(cbpMeta.excludedFolders)) parsedSong.excludedFolders = cbpMeta.excludedFolders;
+      if(cbpMeta.psalmMiniFontSizes && typeof cbpMeta.psalmMiniFontSizes === 'object') parsedSong.psalmMiniFontSizes = cbpMeta.psalmMiniFontSizes;
+      if(typeof cbpMeta.pptSlideUpdatedAt === 'number') parsedSong.pptSlideUpdatedAt = cbpMeta.pptSlideUpdatedAt;
+      if(typeof cbpMeta.userEdited === 'boolean') parsedSong.userEdited = cbpMeta.userEdited;
     }
     songs.push(parsedSong);
   });
@@ -3607,10 +3940,14 @@ function parseGSMA(text, overrideFolder){
   return { folderName, songs };
 }
 
-// (2026-07-13) export mass part, setlist & folder in gsma; prev: author only
-function generateGSMA(songs, defaultAuthor){
+// (2026-07-13) scope exported folders/setlists so single-folder export never leaks other folders; prev: all folders
+function generateGSMA(songs, defaultAuthor, options){
+  const allowedFolders = (options && Array.isArray(options.allowedFolders)) ? options.allowedFolders : null;
+  const allowedSetlists = (options && Array.isArray(options.allowedSetlists)) ? options.allowedSetlists : null;
   return songs.map(s=>{
-    const author = (Array.isArray(s.categories) && s.categories[0]) || (defaultAuthor && defaultAuthor !== 'All Songs' ? defaultAuthor : 'Choir Book Pro');
+    const rawCats = Array.isArray(s.categories) ? s.categories.filter(Boolean) : [];
+    const cats = allowedFolders ? rawCats.filter(c => allowedFolders.includes(c)) : rawCats;
+    const author = (cats.length > 0 ? cats[0] : '') || (defaultAuthor && defaultAuthor !== 'All Songs' ? defaultAuthor : 'Choir Book Pro');
     const sGuid = s.importedGuid || uid();
     const aGuid = uid();
     const title = (s.title || 'Untitled').replace(/"/g, '\\"');
@@ -3622,11 +3959,11 @@ function generateGSMA(songs, defaultAuthor){
     if(s.referenceUrl) extra += `yt: ${s.referenceUrl}\n`;
     const mps = Array.isArray(s.massParts) ? s.massParts.filter(Boolean) : (s.massParts ? [s.massParts] : []);
     if(mps.length > 0) extra += `masspart: ${mps.join(', ')}\n`;
-    const cats = Array.isArray(s.categories) ? s.categories.filter(Boolean) : [];
     if(cats.length > 0) extra += `folders: ${cats.join(', ')}\n`;
-    const slNames = state.setlists
+    const rawSlNames = state.setlists
       ? state.setlists.filter(sl => (sl.items||[]).some(it => it.type==='song' && it.songId===s.id)).map(sl => sl.name)
       : [];
+    const slNames = allowedSetlists ? rawSlNames.filter(n => allowedSetlists.includes(n)) : rawSlNames;
     if(slNames.length > 0) extra += `setlists: ${slNames.join(', ')}\n`;
     // (2026-07-13) export flag, speed & full song details via cbp_meta; prev: omitted
     const effFlag = (s.flag !== undefined && s.flag !== null) ? s.flag : ((getSongFlag(s) && getSongFlag(s).key) || 'none');
@@ -3658,6 +3995,12 @@ function generateGSMA(songs, defaultAuthor){
     if(typeof s.pptSlideIndex === 'number') metaPayload.pptSlideIndex = s.pptSlideIndex;
     if(s.psalmLyrics) metaPayload.psalmLyrics = s.psalmLyrics;
     if(Array.isArray(s.psalmSlots)) metaPayload.psalmSlots = s.psalmSlots;
+    // (2026-07-13) include preferFlats, excludedFolders, psalmMiniFontSizes & timestamps; prev: omitted
+    if(typeof s.preferFlats === 'boolean') metaPayload.preferFlats = s.preferFlats;
+    if(Array.isArray(s.excludedFolders) && s.excludedFolders.length > 0) metaPayload.excludedFolders = s.excludedFolders;
+    if(s.psalmMiniFontSizes && typeof s.psalmMiniFontSizes === 'object') metaPayload.psalmMiniFontSizes = s.psalmMiniFontSizes;
+    if(typeof s.pptSlideUpdatedAt === 'number') metaPayload.pptSlideUpdatedAt = s.pptSlideUpdatedAt;
+    if(s.userEdited) metaPayload.userEdited = true;
     extra += `cbp_meta: ${JSON.stringify(metaPayload)}\n`;
     return `author="${authorEsc}";\nauthorguid="${aGuid}";\nsongguid="${sGuid}";\nsystem="false";\nsong="${title}";\ndelay="${delay}";\nduration="${duration}";\nsender="";\n${extra}${s.body || ''}\n`;
   }).join('\n');
@@ -3707,18 +4050,28 @@ async function downloadGSMA(filename, content, toastPrefix){
 
 // (2026-07-13) only sync bundled gsma for master account; prev: loaded for all
 let bundledGsmaSynced = false;
+// (2026-07-13) never run bundled GSMA upload when unauthenticated or cloud already loaded; prev: re-uploaded 1-by-1
 async function syncBundledGSMA(){
+  if(isPptOnlyUser()) return;
+  if(FIREBASE_READY && firebase.auth && !firebase.auth().currentUser) return;
   const email = (firebaseUser && firebaseUser.email ? firebaseUser.email : '').toLowerCase().trim();
   const isMaster = email === 'johnpaulinso123@gmail.com' || email === 'johnpaulinso2317@gmail.com';
   if(!isMaster) return;
   if(bundledGsmaSynced) return;
   bundledGsmaSynced = true;
+  const hasMassSongs = (state.songs || []).filter(s => !isPersonalSong(s)).length >= 20;
+  const hasPersonalSongs = (state.songs || []).filter(s => isPersonalSong(s)).length >= 10;
+  if(hasMassSongs && hasPersonalSongs) return;
   const misaFolder = state.categories.find(c => /misa\s*de\s*gallo/i.test(c)) || 'Misa de Gallo Songs';
   // (2026-07-13) auto-sync Personal Songs bundle for master accounts; prev: mass bundles only
   const bundles = [
-    { url: './MASS%20SONGS%20BOGO%20-%20JPI.gsma', folder: null, isPersonal: false },
-    { url: './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma', folder: misaFolder, isPersonal: false },
-    { url: './PERSONAL%20SONGS%20-%20JPI.gsma', folder: null, isPersonal: true }
+    ...(!hasMassSongs ? [
+      { url: './MASS%20SONGS%20BOGO%20-%20JPI.gsma', folder: null, isPersonal: false },
+      { url: './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma', folder: misaFolder, isPersonal: false }
+    ] : []),
+    ...(!hasPersonalSongs ? [
+      { url: './PERSONAL%20SONGS%20-%20JPI.gsma', folder: null, isPersonal: true }
+    ] : [])
   ];
   let changed = false;
   for(const b of bundles){
@@ -5105,7 +5458,13 @@ function renderListView(animateChipScroll){
       const activeSl = state.filterSetlistId ? state.setlists.find(s=>String(s.id)===String(state.filterSetlistId)) : null;
       const selected = state.songs.filter(s=>state.checkedSongIds.includes(s.id));
       const scope = activeSl ? activeSl.name : (state.filterCat && state.filterCat !== 'All' ? state.filterCat : 'Selected Songs');
-      const text = generateGSMA(selected, scope);
+      // (2026-07-13) scope exported folders to active folder/setlist; prev: leaked all folders
+      const expOpts = activeSl
+        ? { allowedFolders: [], allowedSetlists: [activeSl.name] }
+        : (state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites' && state.filterCat !== 'Artists'
+            ? { allowedFolders: [state.filterCat], allowedSetlists: [] }
+            : null);
+      const text = generateGSMA(selected, scope, expOpts);
       downloadGSMA(`${scope}.gsma`, text, `Exported ${selected.length} song(s)`);
     };
   }
@@ -5674,6 +6033,8 @@ function wireSongRowInteractions(el, id, sectionMassPart){
     const handleFavToggle = (e)=>{
       e.stopPropagation();
       e.preventDefault();
+      // (2026-07-13) block favorite toggle on PPT-only choir account; prev: allowed
+      if(isPptOnlyUser()) return;
       const song = state.songs.find(s=>s.id===id);
       if(song){
         song.favorite = !song.favorite;
@@ -5812,6 +6173,11 @@ function openViewer(id, fromSetlistId, preferredMassPart){
   if(preferredMassPart) state.selectedViewerMassPart = preferredMassPart;
   state.view = 'viewer';
   state.hideCueCard = false;
+  // (2026-07-13) open songs directly in PPT mode for allseasonschoir account; prev: chords view
+  if(isPptOnlyUser()){
+    state.pptKeepOpenOnSwitch = true;
+    state.viewerDisplayMode = 'ppt';
+  }
   stopMetronome();
   autoscrollFloatPos = (state.songScrollPositions && state.songScrollPositions[id]) ? state.songScrollPositions[id] : 0;
   lastUserScrollAt = 0;
@@ -6528,6 +6894,7 @@ function renderSongSheetContent(s, isPeek){
   const rawLines = (body||'').split('\n');
   const renderedLines = [];
   let prefaceCueRendered = false;
+  let activeVoicePart = null;
   for(let i = 0; i < rawLines.length; i++){
     const line = rawLines[i];
     const cls = classifyLine(line);
@@ -6562,9 +6929,22 @@ function renderSongSheetContent(s, isPeek){
         }
         renderedLines.push(renderMassPartCueCard(s));
       }
-      // (2026-07-13) render homily & creed titles in dialogue; prev: suppressed
-      if(!isMisalRomano || /homil|kredo|creed|nagatoo|katilingban|faithful/i.test(line)){
-        renderedLines.push(`<div class="section-line" style="${isMisalRomano ? 'margin-top:14px;margin-bottom:8px;font-size:13px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.6px;' : ''}">${escapeHtml(line.replace(/^[\[\(]|[\]\)]$/g, ''))}</div>`);
+      // (2026-07-13) track Men/Women/All voice sections in viewer; prev: plain section
+      const vTag = detectVoiceBlockHeader(line);
+      if(vTag === 'men'){
+        activeVoicePart = 'men';
+        renderedLines.push(`<div class="section-line"><span class="voice-part-badge is-men">${escapeHtml(line.replace(/^[\[\(]|[\]\):]+$/g, '').trim())}</span></div>`);
+      } else if(vTag === 'women'){
+        activeVoicePart = 'women';
+        renderedLines.push(`<div class="section-line"><span class="voice-part-badge is-women">${escapeHtml(line.replace(/^[\[\(]|[\]\):]+$/g, '').trim())}</span></div>`);
+      } else if(vTag === 'all'){
+        activeVoicePart = null;
+        renderedLines.push(`<div class="section-line">${escapeHtml(line.replace(/^[\[\(]|[\]\):]+$/g, '').trim())}</div>`);
+      } else {
+        activeVoicePart = null;
+        if(!isMisalRomano || /homil|kredo|creed|nagatoo|katilingban|faithful/i.test(line)){
+          renderedLines.push(`<div class="section-line" style="${isMisalRomano ? 'margin-top:14px;margin-bottom:8px;font-size:13px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.6px;' : ''}">${escapeHtml(line.replace(/^[\[\(]|[\]\)]$/g, ''))}</div>`);
+        }
       }
       while(i + 1 < rawLines.length && rawLines[i + 1].trim() === ''){ i++; }
     } else if(cls === 'priest'){
@@ -6635,8 +7015,9 @@ function renderSongSheetContent(s, isPeek){
         renderedLines.push(`<div>&nbsp;</div>`);
       }
     } else {
-      // (2026-07-13) show cue chips in chords mode, strip in lyrics mode; prev: plain text
-      const lyricHtml = isLyricsMode ? escapeHtml(stripArrangementCues(line.replace(/<[^>]+>/g, ''))) : renderLyricWithCues(line);
+      // (2026-07-13) render start & mid-line Men/Women/All spans in viewer; prev: whole-line only
+      const fmt = (txt)=> isLyricsMode ? escapeHtml(stripArrangementCues(txt.replace(/<[^>]+>/g, ''))) : renderLyricWithCues(txt);
+      const lyricHtml = renderInlineVoiceHtml(line, activeVoicePart, fmt, false);
       renderedLines.push(`<div class="lyric-line">${lyricHtml}</div>`);
     }
   }
@@ -6684,10 +7065,10 @@ function isPsalmSong(song){
   if(!song) return false;
   return /salmo\s+bogo/i.test(song.title || '');
 }
-// (2026-07-13) support 3 Psalm slots (P1-P3) in DB; prev: 1 slot
+// (2026-07-13) support dynamic 1-10 Psalm slots (P1-P10); prev: fixed 3 slots
 function getPsalmSlots(song){
-  const slots = Array.isArray(song && song.psalmSlots) ? song.psalmSlots.slice(0, 3) : [];
-  while(slots.length < 3) slots.push('');
+  let slots = Array.isArray(song && song.psalmSlots) ? song.psalmSlots.slice(0, 10) : [];
+  if(slots.length === 0) slots = ['', '', ''];
   if(!slots[0] && song && song.psalmLyrics) slots[0] = song.psalmLyrics;
   return slots;
 }
@@ -6695,7 +7076,7 @@ function getPsalmSlots(song){
 function renderPsalmSplitPanelHtml(song){
   if(!isPsalmSong(song)) return '';
   const slots = getPsalmSlots(song);
-  const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < 3) ? state.psalmActiveSlot : 0;
+  const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
   const lyrics = (slots[activeSlot] || '').trim();
   const isEditing = !!state.psalmEditing;
   const slides = lyrics ? buildPptSlides({ title: song.title, body: lyrics }, state.psalmMiniLines || 2) : [];
@@ -6723,8 +7104,12 @@ function renderPsalmSplitPanelHtml(song){
       <div class="psalm-split-resizer" id="psalm-split-resizer" title="Drag to resize"></div>
       <div class="psalm-split-header">
         <div class="psalm-split-title">
-          <div class="psalm-slot-tabs" id="psalm-slot-tabs">
-            ${[0, 1, 2].map(idx => `<button type="button" class="psalm-slot-btn ${activeSlot===idx?'is-active':''}" data-psalm-slot="${idx}">P${idx+1}</button>`).join('')}
+          <!-- (2026-07-13) scrollable P1-P10 tabs (long-press to delete) + always-visible +; prev: clipped x -->
+          <div class="psalm-slot-bar">
+            <div class="psalm-slot-tabs" id="psalm-slot-tabs">
+              ${slots.map((_, idx) => `<button type="button" class="psalm-slot-btn ${activeSlot===idx?'is-active':''}" data-psalm-slot="${idx}" title="Tap to open, hold to delete">P${idx+1}</button>`).join('')}
+            </div>
+            ${slots.length < 10 ? `<button type="button" class="psalm-slot-add-btn" id="psalm-slot-add" title="Add Psalm slot">+</button>` : ''}
           </div>
           ${realCount > 0 ? `<span class="psalm-split-counter" id="psalm-mini-counter">${state.psalmMiniSlideIndex + 1}/${slides.length}</span>` : ''}
         </div>
@@ -6760,20 +7145,24 @@ function buildPptSlides(song, linesPerSlide){
   let srcBody = '';
   if(isPsalmSong(song)){
     const slots = getPsalmSlots(song);
-    const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < 3) ? state.psalmActiveSlot : 0;
+    const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
     const psalmText = (slots[activeSlot] || '').trim() || (song && song.psalmLyrics ? String(song.psalmLyrics).trim() : '');
     srcBody = psalmText || ((song && song.body) || '');
   } else {
     srcBody = (state.pptSourceOverride === 'psalm' && song && song.psalmLyrics) ? song.psalmLyrics : ((song && song.body) || '');
   }
+  // (2026-07-13) track Men/Women voices & prepend Title Slide when missing; prev: plain lyrics
   const rawLines = srcBody.split('\n');
   const slides = [];
   let currentSection = '';
+  let pptVoice = null;
   let group = [];
+  let groupVoices = [];
   const flushGroup = ()=>{
     if(group.length > 0){
-      slides.push({ section: currentSection, lines: group.slice() });
+      slides.push({ section: currentSection, lines: group.slice(), voices: groupVoices.slice() });
       group = [];
+      groupVoices = [];
     }
   };
   for(let i = 0; i < rawLines.length; i++){
@@ -6781,7 +7170,14 @@ function buildPptSlides(song, linesPerSlide){
     const cls = classifyLine(line);
     if(cls === 'section'){
       flushGroup();
-      currentSection = line.replace(/^[\[\(]|[\]\)]$/g, '').replace(/:+\s*$/, '').trim();
+      const vHdr = detectVoiceBlockHeader(line);
+      if(vHdr === 'men'){ pptVoice = 'men'; currentSection = 'Men / Boys'; }
+      else if(vHdr === 'women'){ pptVoice = 'women'; currentSection = 'Women / Girls'; }
+      else if(vHdr === 'all'){ pptVoice = null; currentSection = 'All'; }
+      else {
+        pptVoice = null;
+        currentSection = line.replace(/^[\[\(]|[\]\)]$/g, '').replace(/:+\s*$/, '').trim();
+      }
     } else if(cls === 'chord' || cls === 'bracket' || cls === 'melody'){
       continue;
     } else if(cls === 'divider' || cls === 'blank'){
@@ -6790,23 +7186,47 @@ function buildPptSlides(song, linesPerSlide){
       flushGroup();
       const p = extractPriestData(line);
       const t = (p.text || '').trim();
-      if(t) slides.push({ section: currentSection || p.role, lines: [t] });
+      if(t) slides.push({ section: currentSection || p.role, lines: [t], voices: [null] });
     } else if(cls === 'response'){
       flushGroup();
       const r = extractResponseData(line);
       const t = (r.text || '').trim();
-      if(t) slides.push({ section: currentSection || r.role, lines: [t] });
+      if(t) slides.push({ section: currentSection || r.role, lines: [t], voices: [null] });
     } else {
-      // (2026-07-13) strip arrangement cues from PPT slides; prev: kept raw cues
+      // (2026-07-13) preserve mid-line M:/W:/F: tags for multi-color PPT lines; prev: line-start only
       const clean = stripArrangementCues(line.replace(/<[^>]+>/g, '')).trim();
       if(!clean) continue;
       group.push(clean);
+      groupVoices.push(pptVoice);
       if(group.length >= maxLines) flushGroup();
     }
   }
   flushGroup();
   if(slides.length === 0){
-    slides.push({ section: '', lines: [cleanSongTitleForDisplay(song && song.title) || 'No lyrics'] });
+    slides.push({ section: '', lines: [cleanSongTitleForDisplay(song && song.title) || 'No lyrics'], voices: [null] });
+  } else if(!isPsalmSong(song) && song && song.title){
+    const rawTitle = cleanSongTitleForDisplay(song.title).replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    const normStr = (s)=> String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+    const normTitle = normStr(rawTitle);
+    const firstLines = [];
+    for(const sl of slides){
+      for(const ln of (sl.lines || [])){
+        firstLines.push(ln);
+        if(firstLines.length >= 2) break;
+      }
+      if(firstLines.length >= 2) break;
+    }
+    const alreadyHasTitle = !normTitle || firstLines.some(ln => {
+      const nl = normStr(ln);
+      return nl.includes(normTitle) || (nl.length >= 4 && normTitle.includes(nl));
+    });
+    // (2026-07-13) style existing slide 1 title with theme accent too; prev: auto-prepended only
+    if(!alreadyHasTitle){
+      slides.unshift({ section: 'TITLE', lines: [rawTitle], voices: [null], isTitleSlide: true });
+    } else if(slides[0]){
+      slides[0].isTitleSlide = true;
+      if(!slides[0].section) slides[0].section = 'TITLE';
+    }
   }
   return slides;
 }
@@ -6915,13 +7335,32 @@ function getPptDeviceBucket(){
   return Math.min(window.innerWidth, window.innerHeight) >= 600 ? 'tablet' : 'mobile';
 }
 // (2026-07-13) per-song per-device saved PPT lines; prev: always 2L
+// (2026-07-13) isolate allseasonschoir PPT lines/zoom locally under asc_ppt_*; prev: shared song fields
+function readAscPptMap(key){
+  try{ return JSON.parse(localStorage.getItem(key) || '{}') || {}; }catch(e){ return {}; }
+}
+function writeAscPptMap(key, map){
+  try{ localStorage.setItem(key, JSON.stringify(map)); }catch(e){}
+}
 function getSongPptLines(song){
+  if(isPptOnlyUser() && song && song.id){
+    const m = readAscPptMap('asc_ppt_lines');
+    const v = parseInt(m[song.id + ':' + getPptDeviceBucket()] ?? m['default:' + getPptDeviceBucket()], 10);
+    if(v >= 1 && v <= 4) return v;
+  }
   const map = song && song.pptLinesByDevice && typeof song.pptLinesByDevice === 'object' ? song.pptLinesByDevice : null;
   const v = parseInt(map ? map[getPptDeviceBucket()] : (song && song.pptLinesPerSlide), 10);
   return (v >= 1 && v <= 4) ? v : 2;
 }
 function setSongPptLines(song, n){
   if(!song) return;
+  if(isPptOnlyUser()){
+    const m = readAscPptMap('asc_ppt_lines');
+    m[song.id + ':' + getPptDeviceBucket()] = n;
+    m['default:' + getPptDeviceBucket()] = n;
+    writeAscPptMap('asc_ppt_lines', m);
+    return;
+  }
   if(!song.pptLinesByDevice || typeof song.pptLinesByDevice !== 'object') song.pptLinesByDevice = {};
   song.pptLinesByDevice[getPptDeviceBucket()] = n;
   song.pptLinesPerSlide = n;
@@ -6931,8 +7370,12 @@ function getDefaultPptZoom(linesCount){
 }
 function getPptZoomPercent(song, linesCount){
   const key = String(Math.max(1, Math.min(4, parseInt(linesCount || state.pptLinesPerSlide || 2, 10) || 2)));
-  // (2026-07-13) per-device zoom key incl. desktop; prev: mobile/tablet key
   const bucketKey = getPptDeviceBucket() + '_' + key;
+  if(isPptOnlyUser() && song && song.id){
+    const m = readAscPptMap('asc_ppt_zooms');
+    const av = parseInt(m[song.id + ':' + bucketKey] ?? m['default:' + bucketKey], 10);
+    if(!isNaN(av) && av >= 40 && av <= 150) return av;
+  }
   const z = song && song.pptZooms;
   const raw = z && (z[bucketKey] !== undefined ? z[bucketKey] : (z[getViewerDeviceBucket() + '_' + key] !== undefined ? z[getViewerDeviceBucket() + '_' + key] : z[key]));
   const val = parseInt(raw, 10);
@@ -7026,6 +7469,18 @@ function renderPptOverlayHtml(song){
           <div class="ppt-lines-picker" id="ppt-lines-picker" title="Lines per slide">
             ${[1, 2, 3, 4].map(n => `<button type="button" class="ppt-lines-btn ${linesCount===n?'is-active':''}" data-ppt-lines="${n}">${n}L</button>`).join('')}
           </div>
+          <!-- (2026-07-13) Auto-Next per-line timer & floating nav toggle in PPT; prev: manual only -->
+          <div class="ppt-auto-group ${state.pptAutoNext ? 'is-running' : ''}" id="ppt-auto-group" title="Auto-advance slides based on line count">
+            <button type="button" class="ppt-ctrl-btn ${state.pptAutoNext ? 'is-active' : ''}" id="ppt-auto-toggle" style="border:none;background:transparent;padding:4px 8px;">
+              <span class="ppt-btn-label">${state.pptAutoNext ? 'Stop' : 'Auto'}</span>
+            </button>
+            <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-minus" title="Faster (-1s/line)">&minus;</button>
+            <span class="ppt-auto-sec-val" id="ppt-auto-sec-val">${state.pptAutoSecPerLine || 4}s/L</span>
+            <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-plus" title="Slower (+1s/line)">+</button>
+          </div>
+          <button type="button" class="ppt-ctrl-btn ${state.pptFloatNav ? 'is-active' : ''}" id="ppt-float-toggle" title="Toggle floating Prev/Next chat-head">
+            <span class="ppt-btn-label">Float</span>
+          </button>
           <button type="button" class="ppt-ctrl-btn ${state.pptBlanked ? 'is-active' : ''}" id="ppt-blank-btn" title="Blank / Blackout screen (B)">
             ${pptBlankIcon()}
             <span class="ppt-btn-label">Blank</span>
@@ -7052,8 +7507,21 @@ function renderPptOverlayHtml(song){
       <div id="ppt-song-swipe-pill" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:40;padding:7px 14px;border-radius:999px;background:rgba(17,19,24,0.88);border:1.5px solid rgba(255,255,255,0.22);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:0.2px;white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:border-color 140ms,color 140ms,background 140ms;"></div>
       <div class="ppt-slide-stage" id="ppt-slide-stage">
         <div class="ppt-slide-content" id="ppt-slide-content">
-          ${slide.lines.map(l => `<div class="ppt-lyric-line">${escapeHtml(String(l).toUpperCase())}</div>`).join('')}
+          ${slide.lines.map((l, idx) => {
+            const v = slide.voices && slide.voices[idx];
+            const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
+            const html = slide.isTitleSlide
+              ? escapeHtml(String(l).toUpperCase())
+              : renderInlineVoiceHtml(l, v, (chunk)=> escapeHtml(chunk.toUpperCase()), false);
+            return `<div class="ppt-lyric-line${tCls}">${html}</div>`;
+          }).join('')}
         </div>
+      </div>
+      <!-- (2026-07-13) draggable Messenger-style floating Prev/Next pill; prev: none -->
+      <div class="ppt-float-nav" id="ppt-float-nav" style="display:${state.pptFloatNav ? 'inline-flex' : 'none'};right:16px;bottom:76px;">
+        <button type="button" class="ppt-float-btn" id="ppt-float-prev" ${state.pptSlideIndex <= 0 ? 'disabled' : ''} title="Previous slide">&lsaquo;</button>
+        <span class="ppt-float-drag" id="ppt-float-drag" title="Drag to move">&#8942;&#8942;</span>
+        <button type="button" class="ppt-float-btn" id="ppt-float-next" ${state.pptSlideIndex >= slides.length - 1 ? 'disabled' : ''} title="Next slide">&rsaquo;</button>
       </div>
       <!-- Faint next-line cue preview -->
       <div class="ppt-next-preview ${nextPreviewText ? '' : 'is-empty'}" id="ppt-next-preview">${nextPreviewText ? 'NEXT: ' + escapeHtml(nextPreviewText) : ''}</div>
@@ -7084,6 +7552,8 @@ function wirePptOverlayEvents(song){
     window.removeEventListener('keydown', window._pptKeyHandler, true);
     window._pptKeyHandler = null;
   }
+  if(window._pptMouseSideDown){ window.removeEventListener('mousedown', window._pptMouseSideDown, true); window._pptMouseSideDown = null; }
+  if(window._pptMouseSideBlock){ window.removeEventListener('mouseup', window._pptMouseSideBlock, true); window.removeEventListener('auxclick', window._pptMouseSideBlock, true); window._pptMouseSideBlock = null; }
   if(window._pptResizeHandler){
     window.removeEventListener('resize', window._pptResizeHandler);
     window._pptResizeHandler = null;
@@ -7151,6 +7621,7 @@ function wirePptOverlayEvents(song){
   // (2026-07-13) save per-song PPT zooms, lines & slide index to DB; prev: global
   let pptSongSaveTimer = null;
   const persistSongPptState = (immediate = false)=>{
+    if(isPptOnlyUser()) return;
     const idx = state.songs.findIndex(s => s.id === song.id);
     if(idx >= 0) state.songs[idx] = song;
     clearTimeout(pptSongSaveTimer);
@@ -7183,10 +7654,16 @@ function wirePptOverlayEvents(song){
 
   const setPptZoomForCurrentMode = (nextPct)=>{
     const clamped = Math.max(40, Math.min(150, Math.round(nextPct)));
-    // (2026-07-13) save zoom per PPT device bucket; prev: viewer bucket
     const key = getPptDeviceBucket() + '_' + String(state.pptLinesPerSlide || 2);
-    if(!song.pptZooms || typeof song.pptZooms !== 'object') song.pptZooms = {};
-    song.pptZooms[key] = clamped;
+    if(isPptOnlyUser()){
+      const m = readAscPptMap('asc_ppt_zooms');
+      m[song.id + ':' + key] = clamped;
+      m['default:' + key] = clamped;
+      writeAscPptMap('asc_ppt_zooms', m);
+    } else {
+      if(!song.pptZooms || typeof song.pptZooms !== 'object') song.pptZooms = {};
+      song.pptZooms[key] = clamped;
+    }
     const zoomValEl = document.getElementById('ppt-zoom-reset');
     if(zoomValEl) zoomValEl.textContent = clamped + '%';
     fitPptSlideText();
@@ -7238,8 +7715,15 @@ function wirePptOverlayEvents(song){
     const prevBtn = document.getElementById('ppt-prev-btn');
     const nextBtn = document.getElementById('ppt-next-btn');
 
-    // (2026-07-13) enforce uppercase lyrics in PPT slides; prev: original case
-    content.innerHTML = slide.lines.map(l => `<div class="ppt-lyric-line">${escapeHtml(String(l).toUpperCase())}</div>`).join('');
+    // (2026-07-13) render uppercase lyrics with start & mid-line Men/Women spans; prev: whole-line only
+    content.innerHTML = slide.lines.map((l, idx) => {
+      const v = slide.voices && slide.voices[idx];
+      const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
+      const html = slide.isTitleSlide
+        ? escapeHtml(String(l).toUpperCase())
+        : renderInlineVoiceHtml(l, v, (chunk)=> escapeHtml(chunk.toUpperCase()), false);
+      return `<div class="ppt-lyric-line${tCls}">${html}</div>`;
+    }).join('');
     if(sectionEl) sectionEl.textContent = (slide.section || '') + (anchors.length > 0 ? ' ▾' : '');
     if(previewEl){
       previewEl.textContent = nextPreviewText ? 'NEXT: ' + nextPreviewText : '';
@@ -7249,6 +7733,10 @@ function wirePptOverlayEvents(song){
     if(fillEl) fillEl.style.width = `${(slides.length > 1 ? ((state.pptSlideIndex + 1) / slides.length) * 100 : 100).toFixed(1)}%`;
     if(prevBtn) prevBtn.disabled = state.pptSlideIndex <= 0;
     if(nextBtn) nextBtn.disabled = state.pptSlideIndex >= slides.length - 1;
+    const fPrev = document.getElementById('ppt-float-prev');
+    const fNext = document.getElementById('ppt-float-next');
+    if(fPrev) fPrev.disabled = state.pptSlideIndex <= 0;
+    if(fNext) fNext.disabled = state.pptSlideIndex >= slides.length - 1;
     rebuildSectionJumpBar();
     fitPptSlideText();
     if(shouldPersist) persistSongPptState(false);
@@ -7337,6 +7825,8 @@ function wirePptOverlayEvents(song){
       window.removeEventListener('keydown', window._pptKeyHandler, true);
       window._pptKeyHandler = null;
     }
+    if(window._pptMouseSideDown){ window.removeEventListener('mousedown', window._pptMouseSideDown, true); window._pptMouseSideDown = null; }
+  if(window._pptMouseSideBlock){ window.removeEventListener('mouseup', window._pptMouseSideBlock, true); window.removeEventListener('auxclick', window._pptMouseSideBlock, true); window._pptMouseSideBlock = null; }
     if(window._pptResizeHandler){
       window.removeEventListener('resize', window._pptResizeHandler);
       window._pptResizeHandler = null;
@@ -7353,6 +7843,13 @@ function wirePptOverlayEvents(song){
     if(window._pptInactivityCleanup){
       window._pptInactivityCleanup();
       window._pptInactivityCleanup = null;
+    }
+    // (2026-07-13) exit PPT directly back to song list for PPT-only account; prev: chords view
+    if(isPptOnlyUser()){
+      state.viewerDisplayMode = 'chords';
+      state.view = 'list';
+      renderListView();
+      return;
     }
     state.viewerDisplayMode = state.pptReturnMode || 'chords';
     renderViewer();
@@ -7460,7 +7957,192 @@ function wirePptOverlayEvents(song){
     };
   }
   const exitBtn = document.getElementById('ppt-exit-btn');
-  if(exitBtn) exitBtn.onclick = (e)=>{ e.stopPropagation(); exitBtn.blur(); exitPpt(); };
+  if(exitBtn) exitBtn.onclick = (e)=>{ e.stopPropagation(); exitBtn.blur(); stopPptAutoNext(); exitPpt(); };
+
+  // (2026-07-13) wire PPT Auto-Next smart per-line timer; prev: none
+  if(typeof state.pptAutoSecPerLine !== 'number' || isNaN(state.pptAutoSecPerLine)){
+    try{ state.pptAutoSecPerLine = Math.max(2, Math.min(12, parseInt(localStorage.getItem('ui:pptAutoSecPerLine'), 10) || 4)); }catch(e){ state.pptAutoSecPerLine = 4; }
+  }
+  let pptAutoTimer = null;
+  const syncPptAutoUi = ()=>{
+    const grp = document.getElementById('ppt-auto-group');
+    const tBtn = document.getElementById('ppt-auto-toggle');
+    const valEl = document.getElementById('ppt-auto-sec-val');
+    if(grp) grp.classList.toggle('is-running', !!state.pptAutoNext);
+    if(tBtn){
+      tBtn.classList.toggle('is-active', !!state.pptAutoNext);
+      const lbl = tBtn.querySelector('.ppt-btn-label');
+      if(lbl) lbl.textContent = state.pptAutoNext ? 'Stop' : 'Auto';
+    }
+    if(valEl) valEl.textContent = (state.pptAutoSecPerLine || 4) + 's/L';
+  };
+  const stopPptAutoNext = ()=>{
+    state.pptAutoNext = false;
+    if(pptAutoTimer){ clearTimeout(pptAutoTimer); pptAutoTimer = null; }
+    syncPptAutoUi();
+  };
+  const schedulePptAutoNext = ()=>{
+    if(pptAutoTimer){ clearTimeout(pptAutoTimer); pptAutoTimer = null; }
+    if(!state.pptAutoNext || state.viewerDisplayMode !== 'ppt') return;
+    if(state.pptSlideIndex >= slides.length - 1){
+      stopPptAutoNext();
+      showToast('Auto-Next finished (last slide)');
+      return;
+    }
+    const cur = slides[state.pptSlideIndex] || { lines: [''] };
+    const lineCount = cur.isTitleSlide ? 1 : Math.max(1, (cur.lines || []).length);
+    const delayMs = Math.max(2500, Math.round(lineCount * (state.pptAutoSecPerLine || 4) * 1000));
+    pptAutoTimer = setTimeout(()=>{
+      pptAutoTimer = null;
+      if(!state.pptAutoNext || state.viewerDisplayMode !== 'ppt') return;
+      if(state.pptSlideIndex < slides.length - 1){
+        goToSlide(state.pptSlideIndex + 1);
+        schedulePptAutoNext();
+      } else {
+        stopPptAutoNext();
+        showToast('Auto-Next finished (last slide)');
+      }
+    }, delayMs);
+  };
+  const autoToggleBtn = document.getElementById('ppt-auto-toggle');
+  if(autoToggleBtn) autoToggleBtn.onclick = (e)=>{
+    e.stopPropagation();
+    if(state.pptAutoNext){ stopPptAutoNext(); }
+    else {
+      state.pptAutoNext = true;
+      syncPptAutoUi();
+      schedulePptAutoNext();
+    }
+  };
+  const autoMinusBtn = document.getElementById('ppt-auto-minus');
+  if(autoMinusBtn) autoMinusBtn.onclick = (e)=>{
+    e.stopPropagation();
+    state.pptAutoSecPerLine = Math.max(2, (state.pptAutoSecPerLine || 4) - 1);
+    try{ localStorage.setItem('ui:pptAutoSecPerLine', String(state.pptAutoSecPerLine)); }catch(err){}
+    syncPptAutoUi();
+    if(state.pptAutoNext) schedulePptAutoNext();
+  };
+  const autoPlusBtn = document.getElementById('ppt-auto-plus');
+  if(autoPlusBtn) autoPlusBtn.onclick = (e)=>{
+    e.stopPropagation();
+    state.pptAutoSecPerLine = Math.min(12, (state.pptAutoSecPerLine || 4) + 1);
+    try{ localStorage.setItem('ui:pptAutoSecPerLine', String(state.pptAutoSecPerLine)); }catch(err){}
+    syncPptAutoUi();
+    if(state.pptAutoNext) schedulePptAutoNext();
+  };
+  syncPptAutoUi();
+  if(state.pptAutoNext) schedulePptAutoNext();
+
+  // (2026-07-13) wire draggable Messenger-style floating PPT Prev/Next pill; prev: none
+  const floatToggleBtn = document.getElementById('ppt-float-toggle');
+  const floatNavEl = document.getElementById('ppt-float-nav');
+  // (2026-07-13) allow float pill flush to screen edges/corners (4px inset); prev: 60px top/14px side
+  const applySavedFloatPos = ()=>{
+    if(!floatNavEl) return;
+    try{
+      const saved = JSON.parse(localStorage.getItem('ui:pptFloatPos') || 'null');
+      if(saved && typeof saved.topPct === 'number'){
+        const ovH = overlay.clientHeight || window.innerHeight || 400;
+        const h = floatNavEl.offsetHeight || 56;
+        const maxTop = Math.max(4, ovH - h - 4);
+        const topPx = Math.max(4, Math.min(maxTop, Math.round((saved.topPct / 100) * ovH)));
+        floatNavEl.style.top = topPx + 'px';
+        floatNavEl.style.bottom = 'auto';
+        if(saved.side === 'left'){ floatNavEl.style.left = '4px'; floatNavEl.style.right = 'auto'; }
+        else { floatNavEl.style.right = '4px'; floatNavEl.style.left = 'auto'; }
+      }
+    }catch(e){}
+  };
+  applySavedFloatPos();
+  if(floatToggleBtn) floatToggleBtn.onclick = (e)=>{
+    e.stopPropagation();
+    state.pptFloatNav = !state.pptFloatNav;
+    try{ localStorage.setItem('ui:pptFloatNav', state.pptFloatNav ? '1' : '0'); }catch(err){}
+    floatToggleBtn.classList.toggle('is-active', !!state.pptFloatNav);
+    if(floatNavEl){
+      floatNavEl.style.display = state.pptFloatNav ? 'inline-flex' : 'none';
+      if(state.pptFloatNav) applySavedFloatPos();
+    }
+  };
+  const floatPrevBtn = document.getElementById('ppt-float-prev');
+  const floatNextBtn = document.getElementById('ppt-float-next');
+  if(floatPrevBtn) floatPrevBtn.onclick = (e)=>{ e.stopPropagation(); goToSlide(state.pptSlideIndex - 1); if(state.pptAutoNext) schedulePptAutoNext(); };
+  if(floatNextBtn) floatNextBtn.onclick = (e)=>{ e.stopPropagation(); goToSlide(state.pptSlideIndex + 1); if(state.pptAutoNext) schedulePptAutoNext(); };
+  // (2026-07-13) wireless-mouse PPT remote on float pill (left=next, right=prev, drag safe); prev: drag only
+  if(floatNavEl){
+    let fDragging = false, fMoved = false, fStartX = 0, fStartY = 0, fOrigLeft = 0, fOrigTop = 0;
+    floatNavEl.addEventListener('pointerdown', (e)=>{
+      if(e.button === 2) return;
+      if(e.target.closest('.ppt-float-btn')) return;
+      e.stopPropagation();
+      fDragging = true;
+      fMoved = false;
+      const rect = floatNavEl.getBoundingClientRect();
+      const ovRect = overlay.getBoundingClientRect();
+      fStartX = e.clientX; fStartY = e.clientY;
+      fOrigLeft = rect.left - ovRect.left;
+      fOrigTop = rect.top - ovRect.top;
+      try{ floatNavEl.setPointerCapture(e.pointerId); }catch(err){}
+    });
+    floatNavEl.addEventListener('pointermove', (e)=>{
+      if(!fDragging) return;
+      e.stopPropagation();
+      const dx = e.clientX - fStartX, dy = e.clientY - fStartY;
+      if(!fMoved && Math.hypot(dx, dy) < 6) return;
+      if(!fMoved){
+        fMoved = true;
+        floatNavEl.classList.add('is-dragging');
+        floatNavEl.style.left = fOrigLeft + 'px';
+        floatNavEl.style.top = fOrigTop + 'px';
+        floatNavEl.style.right = 'auto';
+        floatNavEl.style.bottom = 'auto';
+      }
+      const ovW = overlay.clientWidth || window.innerWidth || 600;
+      const ovH = overlay.clientHeight || window.innerHeight || 400;
+      const w = floatNavEl.offsetWidth || 130;
+      const h = floatNavEl.offsetHeight || 56;
+      const nx = Math.max(4, Math.min(ovW - w - 4, fOrigLeft + dx));
+      const ny = Math.max(4, Math.min(ovH - h - 4, fOrigTop + dy));
+      floatNavEl.style.left = nx + 'px';
+      floatNavEl.style.top = ny + 'px';
+    });
+    const endFloatDrag = (e)=>{
+      if(!fDragging) return;
+      fDragging = false;
+      floatNavEl.classList.remove('is-dragging');
+      if(!fMoved){
+        if(e && e.type === 'pointerup' && e.button === 0 && !e.target.closest('.ppt-float-btn')){
+          e.stopPropagation();
+          goToSlide(state.pptSlideIndex + 1);
+          if(state.pptAutoNext) schedulePptAutoNext();
+        }
+        return;
+      }
+      const ovW = overlay.clientWidth || window.innerWidth || 600;
+      const ovH = overlay.clientHeight || window.innerHeight || 400;
+      const w = floatNavEl.offsetWidth || 130;
+      const curLeft = parseFloat(floatNavEl.style.left) || 0;
+      const curTop = parseFloat(floatNavEl.style.top) || 4;
+      const snapSide = (curLeft + w / 2) < (ovW / 2) ? 'left' : 'right';
+      const snappedLeft = snapSide === 'left' ? 4 : Math.max(4, ovW - w - 4);
+      floatNavEl.style.left = snappedLeft + 'px';
+      try{ localStorage.setItem('ui:pptFloatPos', JSON.stringify({ side: snapSide, topPct: Math.round((curTop / Math.max(1, ovH)) * 100) })); }catch(err){}
+      setTimeout(()=>{ fMoved = false; }, 60);
+    };
+    floatNavEl.addEventListener('pointerup', endFloatDrag);
+    floatNavEl.addEventListener('pointercancel', endFloatDrag);
+    floatNavEl.addEventListener('contextmenu', (e)=>{
+      e.preventDefault();
+      e.stopPropagation();
+      if(fMoved || e.target.closest('.ppt-float-btn')) return;
+      goToSlide(state.pptSlideIndex - 1);
+      if(state.pptAutoNext) schedulePptAutoNext();
+    });
+    // (2026-07-13) isolate floating pill touch/click events from PPT overlay swipes; prev: bubbled
+    ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'click'].forEach(evName => {
+      floatNavEl.addEventListener(evName, (e)=>{ e.stopPropagation(); }, { passive: true });
+    });
+  }
   const prevBtn = document.getElementById('ppt-prev-btn');
   if(prevBtn) prevBtn.onclick = (e)=>{ e.stopPropagation(); prevBtn.blur(); goToSlide(state.pptSlideIndex - 1); };
   const nextBtn = document.getElementById('ppt-next-btn');
@@ -7489,8 +8171,9 @@ function wirePptOverlayEvents(song){
     setTimeout(()=>{ swipedRecently = false; }, 320);
   };
 
+  // (2026-07-13) ignore floating chat-head pill in PPT swipe touchstart; prev: button only
   overlay.addEventListener('touchstart', (e)=>{
-    if(e.target && e.target.closest('button')) return;
+    if(e.target && e.target.closest('button, .ppt-float-nav')) return;
     if(e.touches && e.touches.length === 2){
       e.stopPropagation();
       isSwiping = false;
@@ -7681,7 +8364,7 @@ function wirePptOverlayEvents(song){
 
   let mouseStartX = 0, mouseStartY = 0, isMouseDragging = false;
   stage.addEventListener('pointerdown', (e)=>{
-    if(e.pointerType === 'touch' || e.button !== 0) return;
+    if(e.pointerType === 'touch' || e.button !== 0 || (e.target && e.target.closest('.ppt-float-nav'))) return;
     mouseStartX = e.clientX;
     mouseStartY = e.clientY;
     isMouseDragging = true;
@@ -7799,6 +8482,26 @@ function wirePptOverlayEvents(song){
     }
   };
   window.addEventListener('keydown', window._pptKeyHandler, true);
+  // (2026-07-13) map mouse side thumb buttons (3/4) to prev/next song in PPT; prev: browser nav
+  window._pptMouseSideDown = (e)=>{
+    if(state.viewerDisplayMode !== 'ppt') return;
+    if(e.button === 3){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if(prevSong) switchPptSong(prevSong, 0);
+    } else if(e.button === 4){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if(nextSong) switchPptSong(nextSong, 0);
+    }
+  };
+  window._pptMouseSideBlock = (e)=>{
+    if(state.viewerDisplayMode !== 'ppt') return;
+    if(e.button === 3 || e.button === 4){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    }
+  };
+  window.addEventListener('mousedown', window._pptMouseSideDown, true);
+  window.addEventListener('mouseup', window._pptMouseSideBlock, true);
+  window.addEventListener('auxclick', window._pptMouseSideBlock, true);
 }
 
 // (2026-07-13) separate mobile/tablet & chords/lyrics font sizes in DB; prev: device-shared
@@ -7911,6 +8614,10 @@ function renderViewer(){
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cleanSongTitleForDisplay(song.title))}</span>
       </h1>
       <button class="icon-btn viewer-nav-chevron" id="btn-next-song" ${nextSong?'':'disabled'} title="${nextSong?escapeHtml(nextSong.title):'No next song'}">${iconChevronRight()}</button>
+      <!-- (2026-07-13) one-tap PPT button in viewer topbar when horizontal; prev: menu only -->
+      <button class="icon-btn viewer-ppt-quick-btn" id="btn-viewer-ppt-quick" title="Open PPT Mode">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      </button>
       <!-- (2026-07-13) header button for sticky piano keyboard; prev: none -->
       <button class="icon-btn ${state.showStickyPiano?'is-active':''}" id="btn-toggle-sticky-piano" title="Piano Keyboard (A3–G5)" style="${state.showStickyPiano ? 'color:var(--chord);' : ''}">${iconPiano()}</button>
       <!-- (2026-07-13) speed toggle on right side of piano; prev: after restart -->
@@ -8079,6 +8786,8 @@ function renderViewer(){
     window._viewerExiting = true;
     stopAutoscroll(); stopMetronome();
     if(window._pptKeyHandler){ window.removeEventListener('keydown', window._pptKeyHandler, true); window._pptKeyHandler = null; }
+    if(window._pptMouseSideDown){ window.removeEventListener('mousedown', window._pptMouseSideDown, true); window._pptMouseSideDown = null; }
+  if(window._pptMouseSideBlock){ window.removeEventListener('mouseup', window._pptMouseSideBlock, true); window.removeEventListener('auxclick', window._pptMouseSideBlock, true); window._pptMouseSideBlock = null; }
     if(window._pptResizeHandler){ window.removeEventListener('resize', window._pptResizeHandler); window._pptResizeHandler = null; }
     const shell = document.getElementById('app');
     if(shell) shell.classList.add('viewer-exiting-right');
@@ -8275,6 +8984,33 @@ function renderViewer(){
       state.cueNoteMode = btn.dataset.noteMode === '1st' ? '1st' : '2nd';
       syncCuePianoDom();
     };
+  });
+  // (2026-07-13) enable glissando drag across Key Finder piano keys; prev: single tap only
+  document.querySelectorAll('.cue-piano-keyboard').forEach(kbEl => {
+    let cueDragging = false;
+    let lastCueKey = null;
+    const hitCueKey = (x, y)=>{
+      const el = document.elementFromPoint(x, y);
+      return el ? el.closest('.cue-piano-key[data-piano-note]') : null;
+    };
+    kbEl.addEventListener('pointerdown', (e)=>{
+      const k = hitCueKey(e.clientX, e.clientY);
+      if(!k) return;
+      cueDragging = true;
+      lastCueKey = k;
+    }, true);
+    kbEl.addEventListener('pointermove', (e)=>{
+      if(!cueDragging) return;
+      const k = hitCueKey(e.clientX, e.clientY);
+      if(k && k !== lastCueKey){
+        lastCueKey = k;
+        if(e.cancelable) e.preventDefault();
+        k.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      }
+    }, { passive: false });
+    const stopCueDrag = ()=>{ cueDragging = false; lastCueKey = null; };
+    kbEl.addEventListener('pointerup', stopCueDrag);
+    kbEl.addEventListener('pointercancel', stopCueDrag);
   });
   document.querySelectorAll('.cue-piano-key').forEach(btn=>{
     let touched = false;
@@ -8495,12 +9231,13 @@ function renderViewer(){
         if(isPlayMode){
           e.stopPropagation();
           cancelLp();
+          // (2026-07-13) require 4.2s hold for diagram in chord/piano mode; prev: 380ms
           lpTimer = setTimeout(()=>{
             lpTimer = null;
             lpFired = true;
             state.modal = { type: 'chord', chord: ch };
             renderViewer();
-          }, 380);
+          }, 4200);
           if(state.stickyTrayMode === 'piano'){
             playPianoChord(ch);
             const r = document.getElementById('sticky-piano-readout');
@@ -8523,13 +9260,11 @@ function renderViewer(){
       el.onpointerup = cancelLp;
       el.onpointercancel = cancelLp;
       el.onpointerleave = cancelLp;
+      // (2026-07-13) suppress OS 500ms contextmenu so 4.2s hold works cleanly; prev: opened early
       el.oncontextmenu = (e)=>{
         if(state.showStickyPiano){
           e.preventDefault();
           e.stopPropagation();
-          cancelLp();
-          const ch = el.dataset.chord;
-          if(ch){ state.modal = { type: 'chord', chord: ch }; renderViewer(); }
         }
       };
       el.onclick = (e)=>{
@@ -8605,6 +9340,18 @@ function renderViewer(){
   }
 
   // (2026-07-13) wire sticky piano toggle, key audio, and corner triple tap; prev: none
+  // (2026-07-13) wire horizontal one-tap PPT button; prev: none
+  const btnViewerPptQuick = document.getElementById('btn-viewer-ppt-quick');
+  if(btnViewerPptQuick) btnViewerPptQuick.onclick = (e)=>{
+    e.stopPropagation();
+    state.pptReturnMode = state.viewerDisplayMode === 'lyrics' ? 'lyrics' : 'chords';
+    state.viewerDisplayMode = 'ppt';
+    state.pptLinesPerSlide = getSongPptLines(song);
+    state.pptSlideIndex = getFreshPptSlideIndex(song);
+    stopAutoscroll();
+    state.modal = null;
+    renderViewer();
+  };
   const btnToggleStickyPiano = document.getElementById('btn-toggle-sticky-piano');
   const btnCloseStickyPiano = document.getElementById('btn-close-sticky-piano');
   // (2026-07-13) wire Follow-Song stepper, All Chords pads & Tap Play/Diagram; prev: pads only
@@ -8755,16 +9502,17 @@ function renderViewer(){
         if(readout) readout.textContent = ch;
         playPianoChord(ch);
         cancelLp();
+        // (2026-07-13) require 4.2s hold on chord pad for diagram; prev: 420ms
         lpTimer = setTimeout(()=>{
           lpTimer = null;
           state.modal = { type: 'chord', chord: ch };
           renderViewer();
-        }, 420);
+        }, 4200);
       };
       pad.onpointerup = cancelLp;
       pad.onpointercancel = cancelLp;
       pad.onpointerleave = cancelLp;
-      pad.oncontextmenu = (e)=>{ e.preventDefault(); e.stopPropagation(); cancelLp(); const ch = pad.dataset.chordPad; if(ch){ state.modal = { type: 'chord', chord: ch }; renderViewer(); } };
+      pad.oncontextmenu = (e)=>{ e.preventDefault(); e.stopPropagation(); };
     });
   };
   wireChordPlayerPads();
@@ -8811,34 +9559,45 @@ function renderViewer(){
   });
   syncChordFollowUi();
 
-  document.querySelectorAll('.sticky-piano-key[data-sticky-note]').forEach(btn=>{
-    let touched = false;
-    const triggerStickyKey = (e)=>{
-      if(e && e.stopPropagation) e.stopPropagation();
+  // (2026-07-13) enable glissando drag across sticky piano keys; prev: single tap only
+  const stickyKbEl = document.getElementById('sticky-piano-keyboard');
+  if(stickyKbEl){
+    let kbDragging = false;
+    let lastKbKey = null;
+    const playStickyKeyEl = (btn)=>{
+      if(!btn || btn === lastKbKey) return;
+      lastKbKey = btn;
       const noteIdx = parseInt(btn.dataset.stickyNote, 10);
       if(isNaN(noteIdx)) return;
       btn.classList.add('is-active');
-      setTimeout(()=>btn.classList.remove('is-active'), 200);
+      setTimeout(()=>btn.classList.remove('is-active'), 220);
       const readout = document.getElementById('sticky-piano-readout');
       if(readout) readout.textContent = btn.dataset.noteLabel || '';
       playPianoNote(noteIdx, 1.4);
     };
-    btn.addEventListener('touchstart', (e)=>{
-      touched = true;
+    const keyAtPoint = (x, y)=>{
+      const el = document.elementFromPoint(x, y);
+      return el ? el.closest('.sticky-piano-key[data-sticky-note]') : null;
+    };
+    stickyKbEl.addEventListener('pointerdown', (e)=>{
       e.stopPropagation();
       if(e.cancelable) e.preventDefault();
-      triggerStickyKey(e);
-    }, {passive:false});
-    btn.addEventListener('touchend', (e)=>{
-      e.stopPropagation();
-      if(e.cancelable) e.preventDefault();
-    }, {passive:false});
-    btn.addEventListener('mousedown', (e)=>{
-      e.stopPropagation();
-      if(touched){ touched = false; return; }
-      triggerStickyKey(e);
+      kbDragging = true;
+      lastKbKey = null;
+      try{ stickyKbEl.setPointerCapture(e.pointerId); }catch(err){}
+      playStickyKeyEl(keyAtPoint(e.clientX, e.clientY));
     });
-  });
+    stickyKbEl.addEventListener('pointermove', (e)=>{
+      if(!kbDragging) return;
+      e.stopPropagation();
+      if(e.cancelable) e.preventDefault();
+      const hit = keyAtPoint(e.clientX, e.clientY);
+      if(hit) playStickyKeyEl(hit);
+    });
+    const endKbDrag = ()=>{ kbDragging = false; lastKbKey = null; };
+    stickyKbEl.addEventListener('pointerup', endKbDrag);
+    stickyKbEl.addEventListener('pointercancel', endKbDrag);
+  }
 
   // (2026-07-13) double-tap chart corners relative to track (works with sidebar); prev: 3-tap window
   let cornerTapTimes = [];
@@ -8882,8 +9641,8 @@ function renderViewer(){
 
   // (2026-07-13) wire Psalm split-screen paste, swipe & resize; prev: none
   if(isPsalmSong(song)){
-    const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < 3) ? state.psalmActiveSlot : 0;
     const slots = getPsalmSlots(song);
+    const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
     const savePsalmLyrics = (txt)=>{
       const nextSlots = getPsalmSlots(song);
       nextSlots[activeSlot] = txt;
@@ -8893,9 +9652,54 @@ function renderViewer(){
       if(idx >= 0) state.songs[idx] = song;
       Store.saveSong(song).catch(()=>{});
     };
+    // (2026-07-13) tap switches P1-P10 & long-press deletes that slot with confirmation; prev: x button
+    const confirmDeletePsalmSlot = (slotIdx)=>{
+      const nextSlots = getPsalmSlots(song);
+      if(nextSlots.length <= 1){ showToast('Keep at least 1 Psalm slot'); return; }
+      showConfirmModal({
+        title: 'Delete Psalm P' + (slotIdx + 1) + '?',
+        message: 'Remove Psalm slot P' + (slotIdx + 1) + ' from this song?',
+        confirmText: 'Delete',
+        danger: true,
+        onConfirm: ()=>{
+          nextSlots.splice(slotIdx, 1);
+          song.psalmSlots = nextSlots;
+          song.psalmLyrics = nextSlots[0] || '';
+          state.psalmActiveSlot = Math.max(0, Math.min(state.psalmActiveSlot, nextSlots.length - 1));
+          state.psalmMiniSlideIndex = 0;
+          LocalAdapter.save('song:' + song.id, song);
+          Store.saveSong(song).catch(()=>{});
+          renderViewer();
+          showToast('Deleted Psalm P' + (slotIdx + 1));
+        }
+      });
+    };
     document.querySelectorAll('.psalm-slot-btn[data-psalm-slot]').forEach(btn => {
+      let lpTimer = null, lpFired = false;
+      const cancelLp = ()=>{ if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; } };
+      btn.onpointerdown = (e)=>{
+        e.stopPropagation();
+        lpFired = false;
+        cancelLp();
+        const slotIdx = parseInt(btn.dataset.psalmSlot, 10);
+        if(isNaN(slotIdx)) return;
+        lpTimer = setTimeout(()=>{
+          lpTimer = null;
+          lpFired = true;
+          confirmDeletePsalmSlot(slotIdx);
+        }, 480);
+      };
+      btn.onpointerup = cancelLp;
+      btn.onpointercancel = cancelLp;
+      btn.onpointermove = cancelLp;
+      btn.oncontextmenu = (e)=>{
+        e.preventDefault(); e.stopPropagation(); cancelLp();
+        const slotIdx = parseInt(btn.dataset.psalmSlot, 10);
+        if(!isNaN(slotIdx)) confirmDeletePsalmSlot(slotIdx);
+      };
       btn.onclick = (e)=>{
         e.stopPropagation();
+        if(lpFired){ lpFired = false; return; }
         const nextSlot = parseInt(btn.dataset.psalmSlot, 10);
         if(isNaN(nextSlot) || nextSlot === activeSlot) return;
         if(state.psalmEditing){
@@ -8907,6 +9711,20 @@ function renderViewer(){
         renderViewer();
       };
     });
+    const addPsalmSlotBtn = document.getElementById('psalm-slot-add');
+    if(addPsalmSlotBtn) addPsalmSlotBtn.onclick = (e)=>{
+      e.stopPropagation();
+      const nextSlots = getPsalmSlots(song);
+      if(nextSlots.length >= 10) return;
+      nextSlots.push('');
+      song.psalmSlots = nextSlots;
+      state.psalmActiveSlot = nextSlots.length - 1;
+      state.psalmMiniSlideIndex = 0;
+      LocalAdapter.save('song:' + song.id, song);
+      Store.saveSong(song).catch(()=>{});
+      renderViewer();
+      showToast('Added Psalm slot P' + nextSlots.length);
+    };
     const editBtn = document.getElementById('psalm-btn-edit');
     if(editBtn) editBtn.onclick = ()=>{
       if(state.psalmEditing){
@@ -9027,19 +9845,27 @@ function renderViewer(){
         if(!e.changedTouches || !e.changedTouches[0]) return;
         const dx = e.changedTouches[0].clientX - sx;
         const dy = e.changedTouches[0].clientY - sy;
+        // (2026-07-13) compute slides locally to prevent ReferenceError; prev: undefined slides
+        const curSlides = (function(){ const nl = (getPsalmSlots(song)[activeSlot] || '').trim(); return nl ? buildPptSlides({ title: song.title, body: nl }, state.psalmMiniLines || 2) : []; })();
         if(Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= 35){
           swiped = true;
-          if(dx < 0 && state.psalmMiniSlideIndex < slides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
-          else if(dx > 0 && state.psalmMiniSlideIndex > 0){ state.psalmMiniSlideIndex--; syncMini(); }
+          if(dx < 0){
+            if(state.psalmMiniSlideIndex < curSlides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
+            else if(activeSlot < slots.length - 1){ state.psalmActiveSlot = activeSlot + 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
+          } else {
+            if(state.psalmMiniSlideIndex > 0){ state.psalmMiniSlideIndex--; syncMini(); }
+            else if(activeSlot > 0){ state.psalmActiveSlot = activeSlot - 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
+          }
         }
       }, { passive: true });
-      // (2026-07-13) left/right half tap navigates slides without fullscreen; prev: center fullscreen
+      // (2026-07-13) compute slides locally on miniStage click; prev: ReferenceError slides
       miniStage.onclick = (e)=>{
         if(swiped){ swiped = false; return; }
+        const curSlides = (function(){ const nl = (getPsalmSlots(song)[activeSlot] || '').trim(); return nl ? buildPptSlides({ title: song.title, body: nl }, state.psalmMiniLines || 2) : []; })();
         const r = miniStage.getBoundingClientRect();
         const xRatio = (e.clientX - r.left) / Math.max(1, r.width);
         if(xRatio < 0.45 && state.psalmMiniSlideIndex > 0){ state.psalmMiniSlideIndex--; syncMini(); }
-        else if(xRatio >= 0.45 && state.psalmMiniSlideIndex < slides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
+        else if(xRatio >= 0.45 && state.psalmMiniSlideIndex < curSlides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
       };
     }
   }
@@ -9380,6 +10206,7 @@ function canEditLiturgicalDialogues(){
   return em === 'johnpaulinso123@gmail.com';
 }
 function openEditor(id, cameFrom){
+  if(isPptOnlyUser()){ showToast('All Seasons Choir account is PPT View-Only'); return; }
   if(id){
     const _chkSong = state.songs.find(s => s.id === id);
     if(_chkSong && isUndeletableDialogue(_chkSong) && !canEditLiturgicalDialogues()){
@@ -9443,6 +10270,11 @@ function renderEditor(){
   const editTransposeSemi = Number(d.transposeOffset) || 0;
   const editTransposeLabel = editTransposeSemi ? (editTransposeSemi > 0 ? '+' + editTransposeSemi : String(editTransposeSemi)) : '';
   const editDisplayBody = editTransposeSemi ? transposeBody(d.body || '', editTransposeSemi, !!d.preferFlats) : (d.body || '');
+  // (2026-07-13) compute transposed display key for editor Key field; prev: raw base key
+  const editBaseKey = (d.key || detectKeyFromBody(d.body || '') || '').trim();
+  const editDisplayKey = (editTransposeSemi && editBaseKey && typeof transposeChord === 'function')
+    ? transposeChord(editBaseKey, editTransposeSemi, !!d.preferFlats)
+    : editBaseKey;
   const container = document.getElementById('editor-overlay') || app;
 
   container.innerHTML = `
@@ -9476,7 +10308,14 @@ function renderEditor(){
       </div>
       <div class="field-row">
         <!-- (2026-07-13) fallback to detected key in editor; prev: d.key -->
-        <div class="field"><label>Key</label><input id="f-key" value="${escapeHtml(d.key || getEffectiveSongKey(d))}" placeholder="e.g. G, Bbm"/></div>
+        <!-- (2026-07-13) live transposed Key field with Auto detect button; prev: static input -->
+        <div class="field">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span>Key${editTransposeLabel ? ` <span class="editor-transpose-chip">${editTransposeLabel}</span>` : ''}</span>
+            <button type="button" id="btn-auto-detect-key" style="background:rgba(92,162,240,0.14);border:1px solid rgba(92,162,240,0.35);color:var(--accent);border-radius:6px;padding:1px 7px;font-size:10px;font-weight:800;cursor:pointer;text-transform:uppercase;">Auto</button>
+          </label>
+          <input id="f-key" value="${escapeHtml(editDisplayKey)}" placeholder="e.g. G, Bbm"/>
+        </div>
         <div class="field"><label>Capo</label><input id="f-capo" type="number" value="${d.capo}" /></div>
       </div>
       <div class="field-row">
@@ -9557,6 +10396,10 @@ function renderEditor(){
           ${sectionNames.map(s=>`<button type="button" class="quick-chip section-chip" data-ins-section="${s}">${s}</button>`).join('')}
           <button type="button" class="quick-chip priest-chip" data-ins-section="Priest">Priest</button>
           <button type="button" class="quick-chip response-chip" data-ins-section="Response">Response</button>
+          <!-- (2026-07-13) Men/Women/All line-prefix quick buttons; prev: section header insert -->
+          <button type="button" class="quick-chip" data-ins-voice="men" style="color:#bfdbfe;border-color:rgba(147,197,253,0.45);">Men</button>
+          <button type="button" class="quick-chip" data-ins-voice="women" style="color:#fbcfe8;border-color:rgba(249,168,212,0.45);">Women</button>
+          <button type="button" class="quick-chip" data-ins-voice="all" style="color:#e5e7eb;border-color:rgba(255,255,255,0.28);">All</button>
           <!-- (2026-07-13) quick-insert arrangement cue chips; prev: none -->
           <button type="button" class="quick-chip" data-ins-cue="Main A" style="color:#60a5fa;border-color:rgba(96,165,250,0.4);">Main A</button>
           <button type="button" class="quick-chip" data-ins-cue="Main B" style="color:#60a5fa;border-color:rgba(96,165,250,0.4);">Main B</button>
@@ -9568,7 +10411,7 @@ function renderEditor(){
         <!-- (2026-07-13) synchronized chord highlight & hidden > backdrop; prev: plain textarea -->
         <div class="chord-editor-shell" id="chord-editor-shell">
           <div class="chord-editor-backdrop" id="f-body-backdrop" aria-hidden="true"></div>
-          <textarea id="f-body" placeholder="Put the chord line directly above its lyric line, e.g.&#10;>  G          C      G&#10;Amazing grace, how sweet the sound">${escapeHtml(editDisplayBody)}</textarea>
+          <textarea id="f-body" placeholder="Put the chord line directly above its lyric line, e.g.&#10;>  G          C      G&#10;Amazing grace, how sweet the sound">${escapeHtml(encodeEditorVoiceMarkers(editDisplayBody))}</textarea>
         </div>
         <div class="hint">Type <b>--</b> or <b>==</b> then space/enter for a divider. Wrap chords like <b>&gt; G D Em</b> for yellow inline chords.</div>
       </div>
@@ -9770,7 +10613,34 @@ function renderEditor(){
   const bodyEl = document.getElementById('f-body');
   // (2026-07-13) sync yellow chord backdrop, hidden > & 2-step backspace reveal; prev: none
   const bodyBackdrop = document.getElementById('f-body-backdrop');
+  // (2026-07-13) auto-detect key from chords live & on button click; prev: save-only fallback
+  const keyInputEl = document.getElementById('f-key');
+  const autoKeyBtn = document.getElementById('btn-auto-detect-key');
+  let keyManuallyEdited = !!(editDisplayKey);
+  if(keyInputEl){
+    keyInputEl.addEventListener('input', ()=>{ keyManuallyEdited = !!keyInputEl.value.trim(); });
+  }
+  const runAutoKeyDetect = (showFeedback)=>{
+    if(!keyInputEl) return;
+    const det = detectKeyFromBody(bodyEl.value || '');
+    if(det){
+      keyInputEl.value = det;
+      if(showFeedback) showToast('Detected Key: ' + det);
+    } else if(showFeedback){
+      showToast('No chords found to detect key');
+    }
+  };
+  if(autoKeyBtn) autoKeyBtn.onclick = ()=> runAutoKeyDetect(true);
+  let autoKeyTimer = null;
+  bodyEl.addEventListener('input', ()=>{
+    if(!keyManuallyEdited){
+      clearTimeout(autoKeyTimer);
+      autoKeyTimer = setTimeout(()=>{ runAutoKeyDetect(false); }, 350);
+    }
+  });
   let revealedGtLine = -1;
+  let revealedVoiceLine = -1;
+  const VOICE_PREF_ED_RE = /^(\s*)((?:M|B|Men|Boys|Male|W|G|F|Women|Girls|Female|A|All|Both):)(\s*)(.*)$/i;
   const getCaretLineInfo = ()=>{
     const pos = bodyEl.selectionStart || 0;
     const text = bodyEl.value || '';
@@ -9784,6 +10654,8 @@ function renderEditor(){
     if(!bodyBackdrop) return;
     const raw = bodyEl.value || '';
     const lines = raw.split('\n');
+    // (2026-07-13) tint Men/Women lines in editor backdrop; prev: chords only
+    let edVoice = null;
     const html = lines.map((ln, idx) => {
       const m = ln.match(/^(\s*)(>)(.*)$/);
       if(m){
@@ -9792,6 +10664,24 @@ function renderEditor(){
         const gtCls = showGt ? 'ced-visible-gt' : 'ced-hidden-gt';
         return `<span class="ced-chord-line">${escapeHtml(lead)}<span class="${gtCls}">&gt;</span>${escapeHtml(rest)}</span>`;
       }
+      const vHdr = detectVoiceBlockHeader(ln);
+      if(vHdr === 'men'){ edVoice = 'men'; return `<span class="ced-voice-men">${escapeHtml(ln)}</span>`; }
+      if(vHdr === 'women'){ edVoice = 'women'; return `<span class="ced-voice-women">${escapeHtml(ln)}</span>`; }
+      if(vHdr === 'all'){ edVoice = null; return escapeHtml(ln); }
+      if(classifyLine(ln) === 'section'){ edVoice = null; return escapeHtml(ln); }
+      // (2026-07-13) render start & mid-line zero-width voice spans in editor backdrop; prev: start only
+      if(/[\u200B\u200C\u200D]/.test(ln)){
+        return renderInlineVoiceHtml(ln, edVoice, escapeHtml, true);
+      }
+      const vpM = VOICE_PREF_ED_RE.exec(ln);
+      if(vpM){
+        const isMen = /^(?:M|B|Men|Boys|Male):$/i.test(vpM[2]);
+        const isWomen = /^(?:W|G|F|Women|Girls|Female):$/i.test(vpM[2]);
+        const vCls = isMen ? 'ced-voice-men' : (isWomen ? 'ced-voice-women' : '');
+        return vCls ? `<span class="${vCls}">${escapeHtml(ln)}</span>` : escapeHtml(ln);
+      }
+      if(edVoice === 'men') return `<span class="ced-voice-men">${escapeHtml(ln)}</span>`;
+      if(edVoice === 'women') return `<span class="ced-voice-women">${escapeHtml(ln)}</span>`;
       return escapeHtml(ln);
     }).join('\n') + '\n';
     bodyBackdrop.innerHTML = html;
@@ -9819,6 +10709,21 @@ function renderEditor(){
     } else if(revealedGtLine === info.lineIdx){
       revealedGtLine = -1;
     }
+    // (2026-07-13) auto-convert start & mid-line M:/W:/F:/A: to zero-width markers; prev: start only
+    if(!isUndoRedoing){
+      INLINE_VOICE_TAG_RE.lastIndex = 0;
+      if(INLINE_VOICE_TAG_RE.test(bodyEl.value)){
+        const curPos = bodyEl.selectionStart || 0;
+        const beforeCur = bodyEl.value.slice(0, curPos);
+        const encodedBefore = encodeEditorVoiceMarkers(beforeCur);
+        const encodedAll = encodeEditorVoiceMarkers(bodyEl.value);
+        if(encodedAll !== bodyEl.value){
+          bodyEl.value = encodedAll;
+          const nextPos = encodedBefore.length;
+          bodyEl.setSelectionRange(nextPos, nextPos);
+        }
+      }
+    }
     renderChordEditorBackdrop();
   });
   bodyEl.addEventListener('keydown', (e)=>{
@@ -9835,8 +10740,67 @@ function renderEditor(){
           bodyEl.setSelectionRange(afterGtStart, afterGtStart);
           renderChordEditorBackdrop();
         }
+      } else {
+        // (2026-07-13) reveal M:/W:/A: on backspace after any start or mid-line zero-width marker; prev: start only
+        const prevCh = info.pos > 0 ? bodyEl.value[info.pos - 1] : '';
+        if(prevCh === ZW_MEN || prevCh === ZW_WOMEN || prevCh === ZW_ALL){
+          e.preventDefault();
+          const zwPos = info.pos - 1;
+          const tag = prevCh === ZW_MEN ? 'M:' : (prevCh === ZW_WOMEN ? 'W:' : 'A:');
+          bodyEl.value = bodyEl.value.slice(0, zwPos) + tag + bodyEl.value.slice(zwPos + 1);
+          bodyEl.setSelectionRange(zwPos + tag.length, zwPos + tag.length);
+          renderChordEditorBackdrop();
+          pushHistoryState();
+        }
       }
     }
+  });
+  // (2026-07-13) preserve textarea & editor scroll on Men/Women/All tap; prev: jumped scroll
+  document.querySelectorAll('[data-ins-voice]').forEach(btn => {
+    btn.onmousedown = (e)=>{ e.preventDefault(); };
+    btn.onclick = (e)=>{
+      e.preventDefault();
+      const mode = btn.dataset.insVoice;
+      const prevBodyTop = bodyEl.scrollTop;
+      const prevBodyLeft = bodyEl.scrollLeft;
+      const edScroller = bodyEl.closest('.editor-wrap, .editor-body, #editor-overlay');
+      const prevEdTop = edScroller ? edScroller.scrollTop : 0;
+      const val = bodyEl.value || '';
+      const selStart = bodyEl.selectionStart || 0;
+      const selEnd = bodyEl.selectionEnd || selStart;
+      const blockStart = val.lastIndexOf('\n', selStart - 1) + 1;
+      const endNl = val.indexOf('\n', selEnd);
+      const blockEnd = endNl === -1 ? val.length : endNl;
+      const selectedBlock = val.slice(blockStart, blockEnd);
+      const lines = selectedBlock.split('\n');
+      const isMulti = lines.length > 1;
+      const updatedLines = lines.map(ln => {
+        if(isMulti && (!ln.trim() || /^\s*>/.test(ln))) return ln;
+        const stripped = ln
+          .replace(/^(\s*)[\u200B\u200C\u200D]/, '$1')
+          .replace(/^(\s*)(?:M|B|Men|Boys|Male|W|F|G|Women|Girls|Female|A|All|Both):\s*/i, '$1');
+        if(mode === 'men') return stripped.replace(/^(\s*)/, '$1' + ZW_MEN);
+        if(mode === 'women') return stripped.replace(/^(\s*)/, '$1' + ZW_WOMEN);
+        return stripped;
+      });
+      const replacement = updatedLines.join('\n');
+      bodyEl.value = val.slice(0, blockStart) + replacement + val.slice(blockEnd);
+      const newCaret = blockStart + (updatedLines[0].match(/^\s*[\u200B\u200C]?/) || [''])[0].length;
+      try{ bodyEl.focus({ preventScroll: true }); }catch(err){ bodyEl.focus(); }
+      bodyEl.setSelectionRange(newCaret, newCaret);
+      bodyEl.scrollTop = prevBodyTop;
+      bodyEl.scrollLeft = prevBodyLeft;
+      if(edScroller) edScroller.scrollTop = prevEdTop;
+      renderChordEditorBackdrop();
+      pushHistoryState();
+      updateUndoRedoButtons();
+      requestAnimationFrame(()=>{
+        bodyEl.scrollTop = prevBodyTop;
+        bodyEl.scrollLeft = prevBodyLeft;
+        if(edScroller) edScroller.scrollTop = prevEdTop;
+        if(bodyBackdrop){ bodyBackdrop.scrollTop = prevBodyTop; bodyBackdrop.scrollLeft = prevBodyLeft; }
+      });
+    };
   });
   document.querySelectorAll('[data-ins-cue]').forEach(btn => {
     btn.onclick = ()=>{
@@ -9862,11 +10826,13 @@ function renderEditor(){
   let isUndoRedoing = false;
   let typingTimer = null;
 
+  // (2026-07-13) enable Undo immediately when body changed before debounce; prev: historyIdx only
   function updateUndoRedoButtons(){
+    const canUndo = historyIdx > 0 || (bodyEl && history[historyIdx] && bodyEl.value !== history[historyIdx].text);
     if(btnUndo){
-      btnUndo.disabled = historyIdx <= 0;
-      btnUndo.style.opacity = historyIdx <= 0 ? '0.35' : '1';
-      btnUndo.style.pointerEvents = historyIdx <= 0 ? 'none' : 'auto';
+      btnUndo.disabled = !canUndo;
+      btnUndo.style.opacity = !canUndo ? '0.35' : '1';
+      btnUndo.style.pointerEvents = !canUndo ? 'none' : 'auto';
     }
     if(btnRedo){
       btnRedo.disabled = historyIdx >= history.length - 1;
@@ -9900,6 +10866,8 @@ function renderEditor(){
       bodyEl.selectionEnd = st.selEnd;
       bodyEl.focus();
       isUndoRedoing = false;
+      // (2026-07-13) refresh syntax backdrop on Undo/Redo; prev: backdrop stayed stale
+      renderChordEditorBackdrop();
       updateUndoRedoButtons();
     }
   }
@@ -9915,6 +10883,7 @@ function renderEditor(){
       bodyEl.selectionEnd = st.selEnd;
       bodyEl.focus();
       isUndoRedoing = false;
+      renderChordEditorBackdrop();
       updateUndoRedoButtons();
     }
   }
@@ -9951,17 +10920,15 @@ function renderEditor(){
     };
   }
   const getLiveEditorExportSong = ()=>{
-    const rawKey = (document.getElementById('f-key')?.value || d.key || '').trim();
-    const effKey = (editTransposeSemi && rawKey && typeof transposeChord === 'function')
-      ? transposeChord(rawKey, editTransposeSemi, !!d.preferFlats)
-      : rawKey;
+    // (2026-07-13) #f-key already reflects transpose offset; prev: double-transposed
+    const effKey = (document.getElementById('f-key')?.value || editDisplayKey || '').trim();
     return {
       ...d,
       title: (document.getElementById('f-title')?.value || d.title || 'Untitled Song').trim(),
       artist: (document.getElementById('f-artist')?.value || d.artist || '').trim(),
       key: effKey ? (editTransposeLabel ? effKey + ' (' + editTransposeLabel + ')' : effKey) : '',
       transposeOffset: 0,
-      body: bodyEl ? bodyEl.value : editDisplayBody
+      body: decodeEditorVoiceMarkers(bodyEl ? bodyEl.value : editDisplayBody)
     };
   };
   // (2026-07-13) wire segmented Chords/Lyrics mode & unified Copy button; prev: checkbox
@@ -10128,8 +11095,16 @@ function renderEditor(){
         if(finalA) registerKnownArtist(finalA);
         return finalA;
       })(),
-      // (2026-07-13) auto-detect key on save if left blank; prev: blank
-      key: document.getElementById('f-key').value.trim() || detectKeyFromBody(document.getElementById('f-body').value) || '',
+      // (2026-07-13) auto-detect key & reverse-transpose to base key on save; prev: raw key
+      key: (function(){
+        const entered = (document.getElementById('f-key').value || '').trim();
+        const detected = detectKeyFromBody(document.getElementById('f-body').value || '') || '';
+        const chosen = entered || detected;
+        if(!chosen) return '';
+        return (editTransposeSemi && typeof transposeChord === 'function')
+          ? transposeChord(chosen, -editTransposeSemi, !!d.preferFlats)
+          : chosen;
+      })(),
       capo: +document.getElementById('f-capo').value || 0,
       tempo: +document.getElementById('f-tempo').value || 90,
       timeSig: timeVal,
@@ -10139,9 +11114,11 @@ function renderEditor(){
       massParts: d.massParts || [],
       // (2026-07-13) reverse-transpose edited chords back to base key while keeping offset; prev: raw
       transposeOffset: editTransposeSemi,
-      body: editTransposeSemi
-        ? transposeBody(document.getElementById('f-body').value, -editTransposeSemi, !!d.preferFlats)
-        : document.getElementById('f-body').value,
+      // (2026-07-13) decode zero-width voice markers back to M:/W: on save; prev: raw textarea
+      body: (function(){
+        const decoded = decodeEditorVoiceMarkers(document.getElementById('f-body').value);
+        return editTransposeSemi ? transposeBody(decoded, -editTransposeSemi, !!d.preferFlats) : decoded;
+      })(),
     };
     if(song.artist){
       if(isPersonalSong(song)) registerPersonalArtist(song.artist);
@@ -10216,6 +11193,7 @@ function newSetlistItemId(){ return 'i' + uid(); }
 
 // (2026-07-13) match folders ui for setlists with drag reorder & hide/unhide; prev: simple list
 function renderSetlistsView(){
+  if(isPptOnlyUser()){ state.view = 'list'; return renderListView(); }
   const renderPreviewChips = ()=>{
     const active = state.setlists.filter(sl => sl.enabledInChips !== false);
     if(!active.length){
@@ -10458,6 +11436,7 @@ function wireSetlistDragSorting(){
 
 // (2026-07-13) dedicated folders page with 3-line drag sorting; prev: none
 function renderFoldersView(){
+  if(isPptOnlyUser()){ state.view = 'list'; return renderListView(); }
   const renderPreviewChips = ()=>{
     return state.categories.map(c=>{
       const ct = getFolderTheme(c);
@@ -11564,6 +12543,11 @@ function showConfirmModal({ title, message, confirmText, danger = true, onConfir
 
 function modalHtml(){
   if(!state.modal) return '';
+  // (2026-07-13) block all edit/manage modals for PPT-only view account; prev: allowed
+  if(isPptOnlyUser()){
+    const blocked = ['song-context','edit-folder','confirm-rename-folder','categories','sort-folders','massparts','edit-cue','new-setlist','rename-setlist','trash-bin','batch-add-folder','batch-add-setlist','export-gsma','setlist-chips-toggle'];
+    if(blocked.includes(state.modal.type)){ state.modal = null; return ''; }
+  }
   // (2026-07-13) modal to toggle setlist tabs in folder chips row; prev: none
   if(state.modal.type === 'setlist-chips-toggle'){
     const setlistRows = state.setlists.map(sl=>{
@@ -13401,7 +14385,11 @@ function wireModal(){
       const songs = activeSl
         ? (activeSl.items || []).filter(it=>it.type==='song'&&it.songId).map(it=>state.songs.find(s=>s.id===it.songId)).filter(Boolean)
         : state.songs.filter(s=>(s.categories||[]).includes(scope));
-      const text = generateGSMA(songs, scope);
+      // (2026-07-13) export only selected folder/setlist metadata without other folders; prev: leaked all
+      const expOpts = activeSl
+        ? { allowedFolders: [], allowedSetlists: [activeSl.name] }
+        : { allowedFolders: [scope], allowedSetlists: [] };
+      const text = generateGSMA(songs, scope, expOpts);
       downloadGSMA(`${scope}.gsma`, text, `Exported ${songs.length} song(s)`);
       state.modal = null;
       render();
@@ -14106,20 +15094,26 @@ function subscribeRealtimeSync(){
             }
           } else {
             const val = change.doc.data().value;
+            // (2026-07-13) protect unsent offline dirty edits & dedupe incoming realtime songs; prev: blind overwrite
+            if(getOfflineDirtyMap()[docId]) return;
             if(localStorage.getItem(docId) === val){
               return;
             }
             LocalAdapter.set(docId, val);
-            // (2026-07-13) sync song and setlist realtime updates; prev: broken syntax error
             if(docId.startsWith('song:')){
               try{
                 const s = normalizeSong(JSON.parse(val));
                 const idx = state.songs.findIndex(item=>item.id===s.id);
-                if(idx >= 0) state.songs[idx] = s;
-                else state.songs.push(s);
+                if(idx >= 0){
+                  if((s.updatedAt || 0) >= (state.songs[idx].updatedAt || 0)) state.songs[idx] = s;
+                } else {
+                  state.songs.push(s);
+                }
+                state.songs = dedupeSongsArray(state.songs);
                 changed = true;
               }catch(e){}
             } else if(docId.startsWith('setlist:')){
+              if(isPptOnlyUser()) return;
               try{
                 const sl = normalizeSetlist(JSON.parse(val));
                 const idx = state.setlists.findIndex(item=>item.id===sl.id);
@@ -14138,6 +15132,10 @@ function subscribeRealtimeSync(){
             // (2026-07-13) realtime snapshot sync for customCues; prev: none
             } else if(docId === 'meta:customCues'){
               try{ state.customCues = JSON.parse(val) || {}; changed = true; }catch(e){}
+            } else if(docId === 'meta:personalCategories'){
+              try{ state.personalCategories = JSON.parse(val) || []; changed = true; }catch(e){}
+            } else if(docId === 'meta:personalArtists'){
+              try{ state.savedPersonalArtists = JSON.parse(val) || []; changed = true; }catch(e){}
             }
           }
         });
@@ -14158,6 +15156,7 @@ function subscribeRealtimeSync(){
     if(cached && !firebaseUser){
       try{ firebaseUser = JSON.parse(cached); }catch(e){}
     }
+    syncPptOnlyBodyClass();
     state.view = 'list';
     state.loading = false;
   }
@@ -14174,16 +15173,30 @@ function subscribeRealtimeSync(){
         // (2026-07-13) preserve real auth uid for session; prev: hardcoded master
         const userEmail = (user.email || '').toLowerCase().trim();
         const isMaster = userEmail === 'johnpaulinso123@gmail.com' || userEmail === 'johnpaulinso2317@gmail.com';
-        if(isMaster){
-          localStorage.setItem('cbp_master_google_uid', user.uid);
-          try{ await user.updatePassword('12345'); }catch(e){}
+        const isPptFlag = (function(){ try{ return localStorage.getItem('cbp_ppt_only_mode') === '1'; }catch(e){ return false; } })();
+        if(isMaster && !isPptFlag){
+          publishMasterUidToCloud(user.uid);
+          try{
+            const eCred = firebase.auth.EmailAuthProvider.credential(userEmail, '@Jpinso2317');
+            await user.linkWithCredential(eCred);
+          }catch(e){}
+          try{ await user.updatePassword('@Jpinso2317'); }catch(e){}
         }
-        const sess = {
+        const sess = isPptFlag ? {
+          uid: user.uid,
+          firebaseUid: user.uid,
+          email: 'allseasonschoir',
+          displayName: 'All Seasons Choir',
+          photoURL: '',
+          role: 'ppt-only',
+          isAnonymous: false
+        } : {
           uid: user.uid,
           firebaseUid: user.uid,
           email: userEmail,
           displayName: user.displayName || (userEmail ? userEmail.split('@')[0] : 'Choir Member'),
           photoURL: user.photoURL || '',
+          role: 'standard',
           isAnonymous: false
         };
         firebaseUser = sess;

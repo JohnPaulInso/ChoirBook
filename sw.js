@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v167 for include/exclude toast; prev: v166
-const CACHE_NAME = 'songbook-shell-v167';
+// (2026-07-13) bump cache to v192 for single-read cloud fetch & zero redundant uploads; prev: v191
+const CACHE_NAME = 'songbook-shell-v192';
 const SHELL_FILES = [
   './index.html',
   './css/style.css',
