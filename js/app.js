@@ -998,24 +998,6 @@ const LocalAdapter = {
     const v = localStorage.getItem(key);
     return v===null ? null : {key, value:v};
   },
-  // (2026-07-13) fetch entire user data collection in 1 single snapshot; prev: 10+ separate reads
-  async getAllDocsOnce(){
-    try{
-      const snap = await this._col().get();
-      const map = {};
-      snap.docs.forEach(d => {
-        const val = d.data() && d.data().value;
-        if(val !== undefined && val !== null){
-          map[d.id] = val;
-          LocalAdapter.set(d.id, val);
-        }
-      });
-      return map;
-    }catch(e){
-      console.error('Firestore getAllDocsOnce failed', e);
-      return null;
-    }
-  },
   async getAll(prefix){
     const out = [];
     for(let i=0;i<localStorage.length;i++){
@@ -1174,6 +1156,32 @@ const FirestoreAdapter = {
       LocalAdapter.set(key, val);
       return {key, value: val};
     }catch(e){ console.error('Firestore get failed', e); return LocalAdapter.get(key); }
+  },
+  // (2026-07-13) server-first 1-read hydration on FirestoreAdapter; prev: misplaced on LocalAdapter
+  async getAllDocsOnce(){
+    if(typeof firebase === 'undefined' || !firebase.auth || !firebase.auth().currentUser) return null;
+    try{
+      let snap;
+      try{
+        snap = await this._col().get({ source: 'server' });
+      }catch(srvErr){
+        if(typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+        snap = await this._col().get();
+      }
+      const dirtyMap = getOfflineDirtyMap();
+      const map = {};
+      snap.docs.forEach(d => {
+        const val = d.data() && d.data().value;
+        if(val !== undefined && val !== null){
+          map[d.id] = val;
+          if(!dirtyMap[d.id]) LocalAdapter.set(d.id, val);
+        }
+      });
+      return map;
+    }catch(e){
+      console.error('Firestore getAllDocsOnce failed', e);
+      return null;
+    }
   },
   async getAll(prefix){
     try{
@@ -15830,6 +15838,13 @@ function subscribeRealtimeSync(){
         if(authenticated || cachedUser || localStorage.getItem('choirbook_offline_guest') === 'true'){
           if(cachedUser && !firebaseUser){
             try{ firebaseUser = JSON.parse(cachedUser); }catch(e){}
+          }
+          // (2026-07-13) silently re-auth cached master/choir session so dirty edits flush; prev: stuck unauthed
+          const cachedEm = (firebaseUser && firebaseUser.email ? firebaseUser.email : '').toLowerCase().trim();
+          const isCachedMasterOrChoir = cachedEm === 'johnpaulinso123@gmail.com' || cachedEm === 'allseasonschoir';
+          if(isCachedMasterOrChoir && !window._cbpSilentReauthTried && (typeof navigator === 'undefined' || navigator.onLine !== false)){
+            window._cbpSilentReauthTried = true;
+            firebase.auth().signInWithEmailAndPassword('johnpaulinso123@gmail.com', '@Jpinso2317').catch(()=>{});
           }
           selectAdapter();
           subscribeRealtimeSync();

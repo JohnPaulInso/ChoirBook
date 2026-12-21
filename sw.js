@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v229 for Auto-Wake Blank on PPT navigate; prev: v228
-const CACHE_NAME = 'songbook-shell-v229';
+// (2026-07-13) bump cache to v230 for FirestoreAdapter.getAllDocsOnce & silent re-auth; prev: v229
+const CACHE_NAME = 'songbook-shell-v230';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
