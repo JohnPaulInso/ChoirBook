@@ -125,11 +125,21 @@ public class MainActivity extends BridgeActivity {
                 }
                 return true;
             }
-            // (2026-07-13) Front+Right=last slide, Rear+Right=cycle 1L-4L; prev: Front only
-            if (btn == MotionEvent.BUTTON_SECONDARY && (fwdBtnHeld || backBtnHeld)) {
+            // (2026-07-13) Front+Right=last slide, Rear+Right=cycle 1L-4L, plain Right=corner prev; prev: leaked Back
+            if (btn == MotionEvent.BUTTON_SECONDARY) {
                 if (action == MotionEvent.ACTION_BUTTON_PRESS) {
                     if (fwdBtnHeld) { fwdBtnUsed = true; emitPptMouseSide("slide_last"); }
                     else if (backBtnHeld) { backBtnUsed = true; emitPptMouseSide("lines"); }
+                    else if (bridge != null && bridge.getWebView() != null) {
+                        int w = Math.max(1, bridge.getWebView().getWidth());
+                        int h = Math.max(1, bridge.getWebView().getHeight());
+                        final float xr = event.getX() / (float) w;
+                        final float yr = event.getY() / (float) h;
+                        runOnUiThread(() -> bridge.getWebView().evaluateJavascript(
+                            "(function(){ if(window.__cbpPptRightClick) window.__cbpPptRightClick(" + xr + "," + yr + "); })();",
+                            null
+                        ));
+                    }
                 }
                 return true;
             }
@@ -199,6 +209,17 @@ public class MainActivity extends BridgeActivity {
             if (wic != null) {
                 wic.setAppearanceLightStatusBars(false);
                 wic.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Exception ignored) {}
+        // (2026-07-13) clear stale WebView cache whenever APK is updated; prev: served old cached bundle
+        try {
+            long apkTs = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+            android.content.SharedPreferences prefs = getSharedPreferences("cbp_apk_meta", MODE_PRIVATE);
+            if (prefs.getLong("last_apk_ts", 0L) != apkTs) {
+                prefs.edit().putLong("last_apk_ts", apkTs).apply();
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().clearCache(true);
+                }
             }
         } catch (Exception ignored) {}
         captureIncomingGsmaIntent(getIntent());

@@ -7169,11 +7169,30 @@ function buildPptSlides(song, linesPerSlide){
   } else {
     srcBody = (state.pptSourceOverride === 'psalm' && song && song.psalmLyrics) ? song.psalmLyrics : ((song && song.body) || '');
   }
-  // (2026-07-13) track Men/Women voices & prepend Title Slide when missing; prev: plain lyrics
+  // (2026-07-13) skip Intro/Instrumental sections, note melodies & organist cues in PPT; prev: included all
+  const isSkippedSecName = (sec)=> /^(?:intro|introduction|instrumental|interlude|outro|ad\s*-?\s*lib|solo|music\s*only|piano\s*solo|guitar\s*solo|organ\s*solo|ending\s*instrumental)(?:\s*\d*)?$/i.test(String(sec || '').trim());
+  const isNoteMelodyLine = (txt)=>{
+    const t = String(txt || '').replace(/[\(\)\[\]\|\-–—,\.\/]+/g, ' ').trim();
+    if(!t) return false;
+    const toks = t.split(/\s+/).filter(Boolean);
+    if(toks.length < 2) return false;
+    return toks.every(tok => /^(?:[a-gA-G](?:#|b|bb|##)?\d?'*|do|re|mi|fa|so|sol|la|ti|si)$/i.test(tok));
+  };
+  const isOrganistNoteLine = (txt)=>{
+    const t = String(txt || '').trim();
+    if(!t) return false;
+    return /^(?:music\s+db|transpose\s+to\b|tempo\s*[:=]?\s*\d|acmp\s+(?:on|off)|style\s*[:=]|voice\s*[:=]|beat\s*[:=]|capo\s*[:=]?\s*\d)/i.test(t)
+      || (/\b(?:tempo|acmp|bpm|transpose)\b/i.test(t) && t.length <= 48);
+  };
+  const isRomanVerseHdr = (txt)=> /^(?:I|II|III|IV|V|VI|VII|VIII)(?:\.|\s*:)?$/.test(String(txt || '').trim());
+  const normAuthor = String((song && song.author) || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
   const rawLines = srcBody.split('\n');
   const slides = [];
   let currentSection = '';
   let pptVoice = null;
+  let inSkippedSection = false;
+  let sawBlankInSkipped = false;
   let group = [];
   let groupVoices = [];
   const flushGroup = ()=>{
@@ -7185,28 +7204,42 @@ function buildPptSlides(song, linesPerSlide){
   };
   for(let i = 0; i < rawLines.length; i++){
     const line = rawLines[i];
+    const trimmed = String(line || '').trim();
     const cls = classifyLine(line);
-    if(cls === 'section'){
+    if(cls === 'section' || isSkippedSecName(trimmed.replace(/:+\s*$/, '')) || isRomanVerseHdr(trimmed)){
       flushGroup();
       const vHdr = detectVoiceBlockHeader(line);
-      if(vHdr === 'men'){ pptVoice = 'men'; currentSection = 'Men / Boys'; }
-      else if(vHdr === 'women'){ pptVoice = 'women'; currentSection = 'Women / Girls'; }
-      else if(vHdr === 'all'){ pptVoice = null; currentSection = 'All'; }
+      if(vHdr === 'men'){ inSkippedSection = false; pptVoice = 'men'; currentSection = 'Men / Boys'; }
+      else if(vHdr === 'women'){ inSkippedSection = false; pptVoice = 'women'; currentSection = 'Women / Girls'; }
+      else if(vHdr === 'all'){ inSkippedSection = false; pptVoice = null; currentSection = 'All'; }
       else {
-        pptVoice = null;
-        currentSection = line.replace(/^[\[\(]|[\]\)]$/g, '').replace(/:+\s*$/, '').trim();
+        const secClean = trimmed.replace(/^[\[\(]|[\]\)]$/g, '').replace(/:+\s*$/, '').trim();
+        if(isSkippedSecName(secClean)){
+          inSkippedSection = true;
+          sawBlankInSkipped = false;
+          pptVoice = null;
+        } else if(isOrganistNoteLine(secClean)){
+          continue;
+        } else {
+          inSkippedSection = false;
+          pptVoice = null;
+          currentSection = isRomanVerseHdr(secClean) ? ('Verse ' + secClean.replace(/[.:]+$/, '')) : secClean;
+        }
       }
     } else if(cls === 'chord' || cls === 'bracket' || cls === 'melody'){
       continue;
     } else if(cls === 'divider' || cls === 'blank'){
       flushGroup();
+      if(inSkippedSection) sawBlankInSkipped = true;
     } else if(cls === 'priest'){
+      inSkippedSection = false;
       flushGroup();
       const p = extractPriestData(line);
       const t = (p.text || '').trim();
       // (2026-07-13) flag Priest slides for light-green PPT styling; prev: default text color
       if(t) slides.push({ section: currentSection || p.role, lines: [t], voices: [null], isPriestSlide: true });
     } else if(cls === 'response'){
+      inSkippedSection = false;
       flushGroup();
       const r = extractResponseData(line);
       const t = (r.text || '').trim();
@@ -7215,6 +7248,12 @@ function buildPptSlides(song, linesPerSlide){
       // (2026-07-13) preserve mid-line M:/W:/F: tags for multi-color PPT lines; prev: line-start only
       const clean = stripArrangementCues(line.replace(/<[^>]+>/g, '')).trim();
       if(!clean) continue;
+      if(isNoteMelodyLine(clean) || isOrganistNoteLine(clean)) continue;
+      if(slides.length <= 1 && group.length === 0 && normAuthor && clean.toLowerCase().replace(/[^a-z0-9]/g, '') === normAuthor) continue;
+      if(inSkippedSection){
+        if(!sawBlankInSkipped) continue;
+        inSkippedSection = false;
+      }
       group.push(clean);
       groupVoices.push(pptVoice);
       if(group.length >= maxLines) flushGroup();
@@ -7508,7 +7547,7 @@ function renderPptOverlayHtml(song){
   if(state.pptSlideIndex >= slides.length) state.pptSlideIndex = slides.length - 1;
   const slide = slides[state.pptSlideIndex];
   const nextSlide = state.pptSlideIndex < slides.length - 1 ? slides[state.pptSlideIndex + 1] : null;
-  const nextPreviewText = nextSlide && nextSlide.lines && nextSlide.lines[0] ? String(nextSlide.lines[0]).toUpperCase() : '';
+  const nextPreviewText = nextSlide && nextSlide.lines && nextSlide.lines[0] ? String(nextSlide.lines[0]).replace(/[​‌‍]/g, '').replace(INLINE_VOICE_TAG_RE, '$1').trim().toUpperCase() : '';
   const anchors = buildPptSectionAnchors(slides);
   // (2026-07-13) support Navy PPT theme; prev: light/dark only
   const theme = (state.pptTheme === 'light' || state.pptTheme === 'navy') ? state.pptTheme : 'dark';
@@ -7659,6 +7698,7 @@ function wirePptOverlayEvents(song){
   if(state.viewerDisplayMode !== 'ppt' || !song){
     notifyNativePptActive(false);
     window.__cbpPptSideBtn = null;
+    window.__cbpPptRightClick = null;
     releasePptWakeLock();
     return;
   }
@@ -7805,7 +7845,7 @@ function wirePptOverlayEvents(song){
     setSongPptLines(song, state.pptLinesPerSlide);
     const slide = slides[state.pptSlideIndex];
     const nextSlide = state.pptSlideIndex < slides.length - 1 ? slides[state.pptSlideIndex + 1] : null;
-    const nextPreviewText = nextSlide && nextSlide.lines && nextSlide.lines[0] ? String(nextSlide.lines[0]).toUpperCase() : '';
+    const nextPreviewText = nextSlide && nextSlide.lines && nextSlide.lines[0] ? String(nextSlide.lines[0]).replace(/[​‌‍]/g, '').replace(INLINE_VOICE_TAG_RE, '$1').trim().toUpperCase() : '';
     const anchors = buildPptSectionAnchors(slides);
     const sectionEl = document.getElementById('ppt-section-badge');
     const previewEl = document.getElementById('ppt-next-preview');
@@ -8798,6 +8838,17 @@ function wirePptOverlayEvents(song){
     const turningOn = !state.pptBlanked;
     toggleBlank();
     if(turningOn && !state.pptChromeHidden) toggleCleanMode();
+  };
+  // (2026-07-13) handle native Android mouse right-click in 4 corners without System Back; prev: web only
+  window.__cbpPptRightClick = (xRatio, yRatio)=>{
+    if(state.viewerDisplayMode !== 'ppt') return;
+    const r = overlay.getBoundingClientRect();
+    const cx = r.left + (Number(xRatio) || 0) * r.width;
+    const cy = r.top + (Number(yRatio) || 0) * r.height;
+    if(isInPptCorner(cx, cy)){
+      goToSlide(state.pptSlideIndex - 1);
+      if(state.pptAutoNext) schedulePptAutoNext();
+    }
   };
   window.__cbpPptSideBtn = (dir)=>{
     if(state.viewerDisplayMode !== 'ppt') return;
@@ -15673,8 +15724,35 @@ if('caches' in window){
     keys.filter(k=>k!=='songbook-shell-v31').forEach(k=>caches.delete(k));
   }).catch(()=>{});
 }
+// (2026-07-13) disable SW inside native APK (prevents stale updates) & auto-reload web SW; prev: SW cached APK
 if('serviceWorker' in navigator){
+  const isNativeApk = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   window.addEventListener('load', ()=>{
+    if(isNativeApk){
+      navigator.serviceWorker.getRegistrations().then(regs=>{
+        const hadRegs = regs && regs.length > 0;
+        Promise.all((regs || []).map(r => r.unregister())).then(()=>{
+          if(window.caches && caches.keys){
+            caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).finally(()=>{
+              if(hadRegs && !sessionStorage.getItem('cbp_sw_purged')){
+                sessionStorage.setItem('cbp_sw_purged', '1');
+                window.location.reload();
+              }
+            }).catch(()=>{});
+          } else if(hadRegs && !sessionStorage.getItem('cbp_sw_purged')){
+            sessionStorage.setItem('cbp_sw_purged', '1');
+            window.location.reload();
+          }
+        });
+      }).catch(()=>{});
+      return;
+    }
+    let swRefreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', ()=>{
+      if(swRefreshing) return;
+      swRefreshing = true;
+      window.location.reload();
+    });
     navigator.serviceWorker.getRegistrations().then(regs=>{
       regs.forEach(r=>r.update());
     }).catch(()=>{});
