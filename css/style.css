@@ -2410,11 +2410,14 @@ body.theme-light .ptr-spinner {
 .ced-voice-women {
   color: #fbcfe8 !important;
 }
+/* (2026-07-13) high-contrast Men (royal blue) & Women (rose) on Light PPT theme; prev: wrong class */
+.ppt-presentation-overlay[data-ppt-theme="light"] .voice-men,
 .ppt-overlay.ppt-theme-light .ppt-lyric-line.voice-men {
-  color: #1e40af !important;
+  color: #1d4ed8 !important;
 }
+.ppt-presentation-overlay[data-ppt-theme="light"] .voice-women,
 .ppt-overlay.ppt-theme-light .ppt-lyric-line.voice-women {
-  color: #9d174d !important;
+  color: #be185d !important;
 }
 /* (2026-07-13) moderate auto-generated PPT title slide font size; prev: 1.18em */
 .ppt-lyric-line.ppt-title-slide-line {
@@ -2423,8 +2426,24 @@ body.theme-light .ptr-spinner {
   letter-spacing: 0.04em;
   color: var(--accent);
 }
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-lyric-line.ppt-title-slide-line,
 .ppt-overlay.ppt-theme-light .ppt-lyric-line.ppt-title-slide-line {
-  color: #1e293b;
+  color: #1e293b !important;
+}
+/* (2026-07-13) subtle Responsorial Psalm label above psalm PPT slides; prev: none */
+.ppt-psalm-label {
+  font-family: 'Manrope', 'Roboto', sans-serif;
+  font-size: clamp(16px, 2.3vw, 28px);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  opacity: 0.92;
+  margin-bottom: 14px;
+  line-height: 1.2;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-psalm-label {
+  color: #1d4ed8;
 }
 .voice-part-badge {
   display: inline-block;
@@ -2665,4 +2684,252 @@ body.is-ppt-only-account #menu-export {
 }
 .ppt-slide-content.ppt-song-enter-prev {
   animation: pptSongEnterPrev 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* (2026-07-13) safe-area top/side inset on PPT topbar for notched phones + speed HUD; prev: overlapped */
+.ppt-topbar {
+  padding-top: max(10px, env(safe-area-inset-top)) !important;
+  padding-left: max(12px, env(safe-area-inset-left)) !important;
+  padding-right: max(12px, env(safe-area-inset-right)) !important;
+}
+/* (2026-07-13) position Auto-Next speed HUD near bottom below lyrics; prev: center 50% */
+.ppt-speed-hud {
+  position: absolute;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%) scale(0.92);
+  z-index: 60;
+  padding: 7px 18px;
+  border-radius: 999px;
+  background: rgba(15, 18, 24, 0.88);
+  border: 1.5px solid var(--accent);
+  color: #fff;
+  font-family: 'Manrope', 'Roboto', sans-serif;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease, transform 160ms ease;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+}
+.ppt-speed-hud.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+/* (2026-07-13) auto-hide PPT cursor after 2s stillness + subtle Auto-Next bottom pulse; prev: none */
+.ppt-presentation-overlay.is-cursor-hidden,
+.ppt-presentation-overlay.is-cursor-hidden * {
+  cursor: none !important;
+}
+@keyframes pptAutoPulse {
+  0%, 100% { opacity: 0.45; box-shadow: 0 0 0 0 rgba(92, 162, 240, 0); }
+  50%      { opacity: 1;    box-shadow: 0 0 10px 1px var(--accent); }
+}
+.ppt-presentation-overlay.is-auto-running .ppt-progress-fill {
+  height: 4px;
+  animation: pptAutoPulse 1.8s ease-in-out infinite;
+}
+
+/* (2026-07-13) opaque frosted backdrop & solid cards for 3D mouse guide; prev: transparent */
+#ppt-mouse-guide-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: rgba(5, 8, 16, 0.78);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.mouse-guide-sheet {
+  max-width: 820px !important;
+  width: min(94vw, 820px) !important;
+  max-height: 88vh;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68);
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  overflow: hidden;
+}
+.mouse-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  background: var(--bg-elev2);
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+  flex-shrink: 0;
+}
+.mouse-guide-head-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+}
+.mouse-guide-sub {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-top: 3px;
+  font-weight: 500;
+}
+.mouse-guide-grid {
+  padding: 16px 20px 22px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-content: start;
+}
+.mouse-guide-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--line);
+  position: relative;
+  min-height: 112px;
+}
+/* (2026-07-13) sleek 3D-shaded ergonomic SVG mouse diagrams; prev: blocky CSS boxes */
+.mouse-3d-stage {
+  width: 96px;
+  height: 92px;
+  flex: 0 0 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.mouse-svg-3d {
+  width: 90px;
+  height: 90px;
+  overflow: visible;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.55));
+}
+.mouse-svg-active-gold {
+  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.85));
+}
+.mouse-svg-active-blue {
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.9));
+}
+/* Animated cue overlays on 3D mouse */
+.mouse-3d-cue {
+  position: absolute;
+  pointer-events: none;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+@keyframes mgScrollBob {
+  0%, 100% { transform: translateY(-2px); opacity: 0.75; }
+  50%      { transform: translateY(2px);  opacity: 1; }
+}
+@keyframes mgPulseRing {
+  0%   { transform: scale(0.7); opacity: 0.95; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+@keyframes mgDragDown {
+  0%   { transform: translateY(-4px); opacity: 0.35; }
+  65%  { transform: translateY(7px);  opacity: 1; }
+  100% { transform: translateY(10px); opacity: 0; }
+}
+.mouse-3d-scroll-arrows {
+  top: 4px;
+  right: 4px;
+  color: #60a5fa;
+  font-size: 14px;
+  text-shadow: 0 0 8px rgba(59, 130, 246, 0.75);
+  animation: mgScrollBob 1.3s ease-in-out infinite;
+}
+.mouse-3d-hold-ring {
+  top: 17px;
+  left: 44px;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  border-radius: 50%;
+  border: 2px solid #60a5fa;
+  animation: mgPulseRing 1.4s ease-out infinite;
+}
+.mouse-3d-drag-arrow {
+  bottom: 4px;
+  right: 10px;
+  color: #fbbf24;
+  font-size: 16px;
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.7);
+  animation: mgDragDown 1.35s ease-in-out infinite;
+}
+.mouse-3d-corner-mini {
+  top: 5px;
+  right: 5px;
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.75);
+}
+.mouse-3d-corner-mini::before,
+.mouse-3d-corner-mini::after {
+  content: '';
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: #fbbf24;
+  box-shadow: 0 0 5px #fbbf24;
+}
+.mouse-3d-corner-mini::before { top: 1px; left: 1px; }
+.mouse-3d-corner-mini::after  { bottom: 1px; right: 1px; }
+/* Card text block */
+.mouse-guide-info {
+  flex: 1;
+  min-width: 0;
+}
+.mouse-guide-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mouse-guide-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.mouse-guide-action {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--chord);
+  margin-top: 3px;
+}
+.mouse-guide-desc {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.38;
+  margin-top: 3px;
+}
+@media (max-width: 680px) {
+  .mouse-guide-grid {
+    grid-template-columns: 1fr;
+  }
 }

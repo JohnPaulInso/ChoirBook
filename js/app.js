@@ -1185,24 +1185,25 @@ const FirestoreAdapter = {
       return LocalAdapter.getAll(prefix);
     }
   },
-  // (2026-07-13) block Firestore writes for read-only PPT choir account; prev: always wrote
+  // (2026-07-13) defer Firestore writes until Firebase Auth is active; prev: threw permission error
   async set(key, value){
     if(isPptOnlyUser()) return {key, value};
     LocalAdapter.set(key, value);
     markOfflineDirtyKey(key);
     if(typeof navigator !== 'undefined' && navigator.onLine === false) return {key, value};
+    if(!FIREBASE_READY || !firebase.auth || !firebase.auth().currentUser) return {key, value};
     try{
       await this._col().doc(key).set({value, updatedAt: Date.now()});
       clearOfflineDirtyKey(key);
     }catch(e){ console.error('Firestore set failed', e); }
     return {key, value};
   },
-  // (2026-07-13) block Firestore deletes for read-only PPT choir account; prev: always deleted
+  // (2026-07-13) defer Firestore deletes until Firebase Auth is active; prev: threw permission error
   async delete(key){
     if(isPptOnlyUser()) return {key, deleted:false};
     LocalAdapter.delete(key);
     clearOfflineDirtyKey(key);
-    if(typeof navigator !== 'undefined' && navigator.onLine === false){
+    if((typeof navigator !== 'undefined' && navigator.onLine === false) || !FIREBASE_READY || !firebase.auth || !firebase.auth().currentUser){
       markOfflineDeleteKey(key);
       return {key, deleted:true};
     }
@@ -1340,7 +1341,7 @@ function applyCloudDeltaDocs(docs){
 }
 async function flushOfflineDirtyQueue(){
   if(isPptOnlyUser()) return;
-  if(!FIREBASE_READY || !firebaseUser) return;
+  if(!FIREBASE_READY || !firebaseUser || !firebase.auth || !firebase.auth().currentUser) return;
   if(typeof navigator !== 'undefined' && navigator.onLine === false) return;
   // Flush queued deletes first
   const delMap = getOfflineDeleteMap();
@@ -1383,8 +1384,9 @@ async function syncNowFromCloud(force){
       setLastSyncAt(Date.now());
       if(changed && !state.modal && state.view !== 'editor') render();
     }
-    if(typeof startRealtimeSync === 'function' && !realtimeUnsub){
-      startRealtimeSync();
+    // (2026-07-13) re-attach subscribeRealtimeSync on reconnect; prev: wrong fn name
+    if(typeof subscribeRealtimeSync === 'function' && !unsubscribeSnapshot){
+      subscribeRealtimeSync();
     }
   }catch(e){
     console.warn('Reconnect sync notice:', e);
@@ -2355,8 +2357,9 @@ const state = {
   pptZooms: (function(){ try{ const raw = localStorage.getItem('meta:pptZooms'); const parsed = raw ? JSON.parse(raw) : {}; return (parsed && typeof parsed === 'object') ? parsed : {}; }catch(e){ return {}; } })(),
   pptSlideIndex: 0,
   pptAutoNext: false,
-  pptAutoSecPerLine: (function(){ try{ return Math.max(2, Math.min(12, parseInt(localStorage.getItem('ui:pptAutoSecPerLine'), 10) || 4)); }catch(e){ return 4; } })(),
-  pptFloatNav: (function(){ try{ return localStorage.getItem('ui:pptFloatNav') === '1'; }catch(e){ return false; } })(),
+  // (2026-07-13) float 0.5s auto-next speed & keep float pill off by default; prev: int & persisted on
+  pptAutoSecPerLine: (function(){ try{ const v = parseFloat(localStorage.getItem('ui:pptAutoSecPerLine')); return (!isNaN(v) && v >= 1.5 && v <= 12) ? Math.round(v * 2) / 2 : 4; }catch(e){ return 4; } })(),
+  pptFloatNav: false,
   // (2026-07-13) state for Psalm slots and split panel; prev: none
   psalmActiveSlot: 0,
   psalmMiniSlideIndex: 0,
@@ -3600,6 +3603,8 @@ function renderAuthView(){
 let _activeToastEl = null;
 let _activeToastTimer = null;
 function showToast(msg, opts){
+  // (2026-07-13) suppress all toasts while in PPT presentation mode; prev: showed toast
+  if(typeof state !== 'undefined' && state && state.viewerDisplayMode === 'ppt') return;
   if(_activeToastTimer){ clearTimeout(_activeToastTimer); _activeToastTimer = null; }
   if(_activeToastEl){ _activeToastEl.remove(); _activeToastEl = null; }
   const hasUndo = !!(opts && typeof opts.undo === 'function');
@@ -3922,6 +3927,7 @@ function parseGSMA(text, overrideFolder){
       if(typeof cbpMeta.introMelodyCollapsed === 'boolean') parsedSong.introMelodyCollapsed = cbpMeta.introMelodyCollapsed;
       if(typeof cbpMeta.hideCueCard === 'boolean') parsedSong.hideCueCard = cbpMeta.hideCueCard;
       if(cbpMeta.pptZooms && typeof cbpMeta.pptZooms === 'object') parsedSong.pptZooms = cbpMeta.pptZooms;
+      if(cbpMeta.pptAutoSpeeds && typeof cbpMeta.pptAutoSpeeds === 'object') parsedSong.pptAutoSpeeds = cbpMeta.pptAutoSpeeds;
       if(typeof cbpMeta.pptLinesPerSlide === 'number') parsedSong.pptLinesPerSlide = cbpMeta.pptLinesPerSlide;
       if(cbpMeta.pptLinesByDevice && typeof cbpMeta.pptLinesByDevice === 'object') parsedSong.pptLinesByDevice = cbpMeta.pptLinesByDevice;
       if(typeof cbpMeta.pptSlideIndex === 'number') parsedSong.pptSlideIndex = cbpMeta.pptSlideIndex;
@@ -3990,6 +3996,7 @@ function generateGSMA(songs, defaultAuthor, options){
     if(s.introMelodyCollapsed) metaPayload.introMelodyCollapsed = true;
     if(s.hideCueCard) metaPayload.hideCueCard = true;
     if(s.pptZooms && typeof s.pptZooms === 'object') metaPayload.pptZooms = s.pptZooms;
+    if(s.pptAutoSpeeds && typeof s.pptAutoSpeeds === 'object') metaPayload.pptAutoSpeeds = s.pptAutoSpeeds;
     if(s.pptLinesPerSlide) metaPayload.pptLinesPerSlide = s.pptLinesPerSlide;
     if(s.pptLinesByDevice && typeof s.pptLinesByDevice === 'object') metaPayload.pptLinesByDevice = s.pptLinesByDevice;
     if(typeof s.pptSlideIndex === 'number') metaPayload.pptSlideIndex = s.pptSlideIndex;
@@ -7365,6 +7372,43 @@ function setSongPptLines(song, n){
   song.pptLinesByDevice[getPptDeviceBucket()] = n;
   song.pptLinesPerSlide = n;
 }
+// (2026-07-13) per-song per-device PPT Auto-Next speed (phone/tablet/desktop); prev: global localStorage
+function getSongPptAutoSpeed(song){
+  const bucket = getPptDeviceBucket();
+  if(isPptOnlyUser() && song && song.id){
+    const m = readAscPptMap('asc_ppt_auto_speeds');
+    const av = parseFloat(m[song.id + ':' + bucket] ?? m['default:' + bucket]);
+    if(!isNaN(av) && av >= 1.5 && av <= 12) return Math.round(av * 2) / 2;
+  }
+  const sp = song && song.pptAutoSpeeds && typeof song.pptAutoSpeeds === 'object' ? song.pptAutoSpeeds : null;
+  const raw = sp ? sp[bucket] : undefined;
+  const v = parseFloat(raw);
+  if(!isNaN(v) && v >= 1.5 && v <= 12) return Math.round(v * 2) / 2;
+  try{
+    const g = parseFloat(localStorage.getItem('ui:pptAutoSecPerLine'));
+    if(!isNaN(g) && g >= 1.5 && g <= 12) return Math.round(g * 2) / 2;
+  }catch(e){}
+  return 4;
+}
+function setSongPptAutoSpeed(song, sec){
+  const val = Math.max(1.5, Math.min(12, Math.round((Number(sec) || 4) * 2) / 2));
+  const bucket = getPptDeviceBucket();
+  if(isPptOnlyUser()){
+    if(song && song.id){
+      const m = readAscPptMap('asc_ppt_auto_speeds');
+      m[song.id + ':' + bucket] = val;
+      m['default:' + bucket] = val;
+      writeAscPptMap('asc_ppt_auto_speeds', m);
+    }
+    return val;
+  }
+  if(song){
+    if(!song.pptAutoSpeeds || typeof song.pptAutoSpeeds !== 'object') song.pptAutoSpeeds = {};
+    song.pptAutoSpeeds[bucket] = val;
+  }
+  try{ localStorage.setItem('ui:pptAutoSecPerLine', String(val)); }catch(e){}
+  return val;
+}
 function getDefaultPptZoom(linesCount){
   return String(linesCount) === '2' ? 80 : 100;
 }
@@ -7382,8 +7426,8 @@ function getPptZoomPercent(song, linesCount){
   return (!isNaN(val) && val >= 40 && val <= 150) ? val : getDefaultPptZoom(key);
 }
 
-// (2026-07-13) auto-reset PPT slide to 0 after 6h or new day; prev: stuck on last slide
-const PPT_SLIDE_STALE_MS = 6 * 60 * 60 * 1000;
+// (2026-07-13) auto-reset PPT slide to 0 after 5 minutes of inactivity; prev: 6 hours
+const PPT_SLIDE_STALE_MS = 5 * 60 * 1000;
 function isPptSlideFresh(ts){
   if(typeof ts !== 'number' || ts <= 0) return false;
   const now = Date.now();
@@ -7475,7 +7519,7 @@ function renderPptOverlayHtml(song){
               <span class="ppt-btn-label">${state.pptAutoNext ? 'Stop' : 'Auto'}</span>
             </button>
             <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-minus" title="Faster (-1s/line)">&minus;</button>
-            <span class="ppt-auto-sec-val" id="ppt-auto-sec-val">${state.pptAutoSecPerLine || 4}s/L</span>
+            <span class="ppt-auto-sec-val" id="ppt-auto-sec-val">${(function(){ const v = getSongPptAutoSpeed(song); return (v % 1 === 0 ? String(v) : v.toFixed(1)) + 's/L'; })()}</span>
             <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-plus" title="Slower (+1s/line)">+</button>
           </div>
           <button type="button" class="ppt-ctrl-btn ${state.pptFloatNav ? 'is-active' : ''}" id="ppt-float-toggle" title="Toggle floating Prev/Next chat-head">
@@ -7504,9 +7548,12 @@ function renderPptOverlayHtml(song){
       </div>
       <!-- Swipeable PPT lyric stage -->
       <!-- (2026-07-13) horizontal song-swipe feedback pill in PPT; prev: none -->
+      <!-- (2026-07-13) minimal HUD indicator for mouse wheel Auto-Next speed; prev: none -->
+      <div class="ppt-speed-hud" id="ppt-speed-hud"></div>
       <div id="ppt-song-swipe-pill" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:40;padding:7px 14px;border-radius:999px;background:rgba(17,19,24,0.88);border:1.5px solid rgba(255,255,255,0.22);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:0.2px;white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:border-color 140ms,color 140ms,background 140ms;"></div>
       <div class="ppt-slide-stage" id="ppt-slide-stage">
         <div class="ppt-slide-content ${state.pptSongEnterAnim === 'next' ? 'ppt-song-enter-next' : (state.pptSongEnterAnim === 'prev' ? 'ppt-song-enter-prev' : '')}" id="ppt-slide-content">
+          ${(isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>' : ''}
           ${slide.lines.map((l, idx) => {
             const v = slide.voices && slide.voices[idx];
             const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
@@ -7728,8 +7775,12 @@ function wirePptOverlayEvents(song){
     const prevBtn = document.getElementById('ppt-prev-btn');
     const nextBtn = document.getElementById('ppt-next-btn');
 
+    // (2026-07-13) show Responsorial Psalm label on psalm PPT slides; prev: lyrics only
+    const psalmLabelHtml = (isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide
+      ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>'
+      : '';
     // (2026-07-13) render uppercase lyrics with start & mid-line Men/Women spans; prev: whole-line only
-    content.innerHTML = slide.lines.map((l, idx) => {
+    content.innerHTML = psalmLabelHtml + slide.lines.map((l, idx) => {
       const v = slide.voices && slide.voices[idx];
       const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
       const html = slide.isTitleSlide
@@ -7874,8 +7925,8 @@ function wirePptOverlayEvents(song){
   const currentIndex = songList.findIndex(s => s.id === song.id);
   const prevSong = currentIndex > 0 ? songList[currentIndex - 1] : null;
   const nextSong = currentIndex >= 0 && currentIndex < songList.length - 1 ? songList[currentIndex + 1] : null;
-  // (2026-07-13) subtle slide-fade direction on PPT song switch; prev: instant
-  const switchPptSong = (targetSong, targetSlide = 0, dir = null)=>{
+  // (2026-07-13) resume target song slide within 5-min timer on song switch; prev: forced slide 0
+  const switchPptSong = (targetSong, targetSlide = -1, dir = null)=>{
     if(!targetSong) return;
     savePptSlidePosition(song, state.pptSlideIndex);
     setSongPptLines(song, state.pptLinesPerSlide);
@@ -7883,16 +7934,16 @@ function wirePptOverlayEvents(song){
     state.pptSectionsOpen = false;
     state.pptKeepOpenOnSwitch = true;
     state.pptSongEnterAnim = dir || (prevSong && targetSong.id === prevSong.id ? 'prev' : (nextSong && targetSong.id === nextSong.id ? 'next' : null));
-    state.pptPendingSlideTarget = targetSlide >= 0 ? targetSlide : 0;
-    state.pptSlideIndex = state.pptPendingSlideTarget;
+    state.pptPendingSlideTarget = (typeof targetSlide === 'number' && targetSlide >= 0) ? targetSlide : -1;
+    state.pptSlideIndex = state.pptPendingSlideTarget >= 0 ? state.pptPendingSlideTarget : getFreshPptSlideIndex(targetSong);
     state.currentId = targetSong.id;
     state.cueKeyIdx = null;
     renderViewer();
   };
   const prevSongBtn = document.getElementById('ppt-prev-song');
-  if(prevSongBtn && prevSong) prevSongBtn.onclick = (e)=>{ e.stopPropagation(); prevSongBtn.blur(); switchPptSong(prevSong, 0, 'prev'); };
+  if(prevSongBtn && prevSong) prevSongBtn.onclick = (e)=>{ e.stopPropagation(); prevSongBtn.blur(); switchPptSong(prevSong, -1, 'prev'); };
   const nextSongBtn = document.getElementById('ppt-next-song');
-  if(nextSongBtn && nextSong) nextSongBtn.onclick = (e)=>{ e.stopPropagation(); nextSongBtn.blur(); switchPptSong(nextSong, 0, 'next'); };
+  if(nextSongBtn && nextSong) nextSongBtn.onclick = (e)=>{ e.stopPropagation(); nextSongBtn.blur(); switchPptSong(nextSong, -1, 'next'); };
 
   const metaBtn = document.getElementById('ppt-song-meta-btn');
   if(metaBtn){
@@ -7975,21 +8026,31 @@ function wirePptOverlayEvents(song){
   if(exitBtn) exitBtn.onclick = (e)=>{ e.stopPropagation(); exitBtn.blur(); stopPptAutoNext(); exitPpt(); };
 
   // (2026-07-13) wire PPT Auto-Next smart per-line timer; prev: none
-  if(typeof state.pptAutoSecPerLine !== 'number' || isNaN(state.pptAutoSecPerLine)){
-    try{ state.pptAutoSecPerLine = Math.max(2, Math.min(12, parseInt(localStorage.getItem('ui:pptAutoSecPerLine'), 10) || 4)); }catch(e){ state.pptAutoSecPerLine = 4; }
-  }
+  // (2026-07-13) load per-song per-device PPT Auto-Next speed; prev: global speed
+  state.pptAutoSecPerLine = getSongPptAutoSpeed(song);
   let pptAutoTimer = null;
+  let pptSpeedHudTimer = null;
+  const formatAutoSec = (v)=>{ const r = Math.round((v || 4) * 2) / 2; return (r % 1 === 0 ? String(r) : r.toFixed(1)) + 's'; };
+  const showPptSpeedHud = (label)=>{
+    const hud = document.getElementById('ppt-speed-hud');
+    if(!hud) return;
+    hud.textContent = label;
+    hud.classList.add('is-visible');
+    clearTimeout(pptSpeedHudTimer);
+    pptSpeedHudTimer = setTimeout(()=>{ hud.classList.remove('is-visible'); }, 1100);
+  };
   const syncPptAutoUi = ()=>{
     const grp = document.getElementById('ppt-auto-group');
     const tBtn = document.getElementById('ppt-auto-toggle');
     const valEl = document.getElementById('ppt-auto-sec-val');
     if(grp) grp.classList.toggle('is-running', !!state.pptAutoNext);
+    if(overlay) overlay.classList.toggle('is-auto-running', !!state.pptAutoNext);
     if(tBtn){
       tBtn.classList.toggle('is-active', !!state.pptAutoNext);
       const lbl = tBtn.querySelector('.ppt-btn-label');
       if(lbl) lbl.textContent = state.pptAutoNext ? 'Stop' : 'Auto';
     }
-    if(valEl) valEl.textContent = (state.pptAutoSecPerLine || 4) + 's/L';
+    if(valEl) valEl.textContent = formatAutoSec(state.pptAutoSecPerLine || 4) + '/L';
   };
   const stopPptAutoNext = ()=>{
     state.pptAutoNext = false;
@@ -8029,22 +8090,19 @@ function wirePptOverlayEvents(song){
       schedulePptAutoNext();
     }
   };
+  // (2026-07-13) adjust Auto-Next speed in 0.5s increments with HUD; prev: 1s int
+  const adjustPptAutoSpeed = (delta)=>{
+    const next = setSongPptAutoSpeed(song, (state.pptAutoSecPerLine || 4) + delta);
+    state.pptAutoSecPerLine = next;
+    syncPptAutoUi();
+    showPptSpeedHud(formatAutoSec(next));
+    persistSongPptState(false);
+    if(state.pptAutoNext) schedulePptAutoNext();
+  };
   const autoMinusBtn = document.getElementById('ppt-auto-minus');
-  if(autoMinusBtn) autoMinusBtn.onclick = (e)=>{
-    e.stopPropagation();
-    state.pptAutoSecPerLine = Math.max(2, (state.pptAutoSecPerLine || 4) - 1);
-    try{ localStorage.setItem('ui:pptAutoSecPerLine', String(state.pptAutoSecPerLine)); }catch(err){}
-    syncPptAutoUi();
-    if(state.pptAutoNext) schedulePptAutoNext();
-  };
+  if(autoMinusBtn) autoMinusBtn.onclick = (e)=>{ e.stopPropagation(); adjustPptAutoSpeed(-0.5); };
   const autoPlusBtn = document.getElementById('ppt-auto-plus');
-  if(autoPlusBtn) autoPlusBtn.onclick = (e)=>{
-    e.stopPropagation();
-    state.pptAutoSecPerLine = Math.min(12, (state.pptAutoSecPerLine || 4) + 1);
-    try{ localStorage.setItem('ui:pptAutoSecPerLine', String(state.pptAutoSecPerLine)); }catch(err){}
-    syncPptAutoUi();
-    if(state.pptAutoNext) schedulePptAutoNext();
-  };
+  if(autoPlusBtn) autoPlusBtn.onclick = (e)=>{ e.stopPropagation(); adjustPptAutoSpeed(0.5); };
   syncPptAutoUi();
   if(state.pptAutoNext) schedulePptAutoNext();
 
@@ -8377,26 +8435,78 @@ function wirePptOverlayEvents(song){
     deltaX = 0;
   }, { passive: true });
 
-  let mouseStartX = 0, mouseStartY = 0, isMouseDragging = false;
-  stage.addEventListener('pointerdown', (e)=>{
-    if(e.pointerType === 'touch' || e.button !== 0 || (e.target && e.target.closest('.ppt-float-nav'))) return;
+  // (2026-07-13) 4-corner mouse remote (left=next, right=prev) + mouse swipe-down close; prev: drag only
+  const isInPptCorner = (clientX, clientY)=>{
+    const r = overlay.getBoundingClientRect();
+    const x = clientX - r.left, y = clientY - r.top;
+    // (2026-07-13) slightly tighten PPT corner mouse zones (72-110px); prev: 90-140px
+    const cw = Math.min(110, Math.max(72, Math.round(r.width * 0.12)));
+    const ch = Math.min(110, Math.max(72, Math.round(r.height * 0.16)));
+    const nearLeft = x <= cw, nearRight = x >= (r.width - cw);
+    const nearTop = y <= ch, nearBottom = y >= (r.height - ch);
+    return (nearLeft || nearRight) && (nearTop || nearBottom);
+  };
+  let mouseStartX = 0, mouseStartY = 0, isMouseDragging = false, isMouseDismiss = false;
+  let pptSideComboSuppressUntil = 0;
+  overlay.addEventListener('pointerdown', (e)=>{
+    // (2026-07-13) ignore left pointerdown while thumb button held; prev: started drag/click
+    if(e.pointerType === 'touch' || e.button !== 0 || pptFwdBtnHeld || pptBackBtnHeld || (e.buttons & 8) || (e.buttons & 16) || (e.target && e.target.closest('button, .ppt-float-nav'))) return;
     mouseStartX = e.clientX;
     mouseStartY = e.clientY;
     isMouseDragging = true;
+    isMouseDismiss = false;
   });
-  stage.addEventListener('pointerup', (e)=>{
+  overlay.addEventListener('pointermove', (e)=>{
+    if(!isMouseDragging || e.pointerType === 'touch' || isDismissExiting) return;
+    const rawDx = e.clientX - mouseStartX;
+    const rawDy = e.clientY - mouseStartY;
+    const dx = state.pptVisuallyRotated ? rawDy : rawDx;
+    const dy = state.pptVisuallyRotated ? -rawDx : rawDy;
+    if(dy > 28 && dy > Math.abs(dx) * 1.8){
+      isMouseDismiss = true;
+      if(pptInnerEl){
+        const threshold = getPptDismissThreshold();
+        const dragY = Math.max(0, dy - 28);
+        const progress = Math.min(1, dragY / threshold);
+        pptInnerEl.style.transition = 'none';
+        pptInnerEl.style.transform = 'translate3d(0,' + Math.round(dragY * 0.65) + 'px,0)';
+        pptInnerEl.style.opacity = String(Math.max(0.22, 1 - progress * 0.72));
+      }
+    }
+  });
+  overlay.addEventListener('pointerup', (e)=>{
     if(!isMouseDragging || e.pointerType === 'touch') return;
     isMouseDragging = false;
+    if(Date.now() < pptSideComboSuppressUntil || pptFwdBtnHeld || pptBackBtnHeld) return;
     const rawMouseDx = e.clientX - mouseStartX;
     const rawMouseDy = e.clientY - mouseStartY;
     const dx = state.pptVisuallyRotated ? rawMouseDy : rawMouseDx;
     const dy = state.pptVisuallyRotated ? -rawMouseDx : rawMouseDy;
+    const dismissThreshold = getPptDismissThreshold();
+    if(isMouseDismiss && dy >= dismissThreshold && dy > Math.abs(dx) * 1.8){
+      isMouseDismiss = false;
+      isDismissExiting = true;
+      markSwiped();
+      if(pptInnerEl){
+        const exitShift = Math.round((overlay.clientHeight || 500) * 0.42);
+        pptInnerEl.style.transition = 'transform 190ms ease-out, opacity 190ms ease-out';
+        pptInnerEl.style.transform = 'translate3d(0,' + exitShift + 'px,0)';
+        pptInnerEl.style.opacity = '0';
+      }
+      setTimeout(()=>{ stopPptAutoNext(); exitPpt(); }, 190);
+      return;
+    }
+    if(isMouseDismiss){
+      isMouseDismiss = false;
+      markSwiped();
+      resetPptDismissVisual();
+      return;
+    }
     const songSwipeThreshold = getPptSongSwipeThreshold();
-    // (2026-07-13) deliberate long pointer drag switches song; short drag switches slide; prev: 40px edge
     if(Math.abs(dx) >= songSwipeThreshold && Math.abs(dx) > Math.abs(dy) * 1.6){
       markSwiped();
-      if(dx < 0 && nextSong) switchPptSong(nextSong, 0);
-      else if(dx > 0 && prevSong) switchPptSong(prevSong, 0);
+      if(dx < 0 && nextSong) switchPptSong(nextSong, 0, 'next');
+      else if(dx > 0 && prevSong) switchPptSong(prevSong, 0, 'prev');
     } else if(Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= 40){
       markSwiped();
       if(dx < 0){
@@ -8404,12 +8514,114 @@ function wirePptOverlayEvents(song){
       } else {
         if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
       }
+    } else if(Math.hypot(dx, dy) < 10 && isInPptCorner(e.clientX, e.clientY) && !(e.target && e.target.closest('button, .ppt-float-nav'))){
+      markSwiped();
+      goToSlide(state.pptSlideIndex + 1);
+      if(state.pptAutoNext) schedulePptAutoNext();
     }
   });
-  stage.addEventListener('pointercancel', ()=>{ isMouseDragging = false; });
+  overlay.addEventListener('pointercancel', ()=>{
+    isMouseDragging = false;
+    if(isMouseDismiss){ isMouseDismiss = false; resetPptDismissVisual(); }
+  });
+  // (2026-07-13) suppress browser context menu everywhere in PPT mode; prev: corners only
+  overlay.addEventListener('contextmenu', (e)=>{
+    e.preventDefault();
+    if(e.target && e.target.closest('.ppt-float-nav')) return;
+    if(isInPptCorner(e.clientX, e.clientY)){
+      e.stopPropagation();
+      goToSlide(state.pptSlideIndex - 1);
+      if(state.pptAutoNext) schedulePptAutoNext();
+    }
+  });
 
   let lastWheelSwipeAt = 0;
+  let lastWheelSpeedAt = 0;
+  let lastWheelZoomAt = 0;
+  let pptFwdBtnHeld = false;
+  let pptFwdBtnUsedZoom = false;
+  let pptBackBtnHeld = false;
+  let pptBackBtnUsed = false;
+  let pptCursorTimer = null;
+  const resetPptCursorTimer = ()=>{
+    overlay.classList.remove('is-cursor-hidden');
+    clearTimeout(pptCursorTimer);
+    pptCursorTimer = setTimeout(()=>{
+      if(state.viewerDisplayMode === 'ppt') overlay.classList.add('is-cursor-hidden');
+    }, 2000);
+  };
+  resetPptCursorTimer();
+  overlay.addEventListener('mousemove', resetPptCursorTimer, { passive: true });
+  // (2026-07-13) clamp section jumps at first/last section; prev: wrapped around
+  const jumpPptSectionByStep = (dir)=>{
+    const anchors = buildPptSectionAnchors(slides);
+    if(!anchors.length) return;
+    let target = null;
+    if(dir > 0){
+      target = anchors.find(a => a.index > state.pptSlideIndex) || null;
+    } else {
+      for(let i = anchors.length - 1; i >= 0; i--){
+        if(anchors[i].index < state.pptSlideIndex){ target = anchors[i]; break; }
+      }
+    }
+    if(target){
+      goToSlide(target.index);
+      showPptSpeedHud(target.label);
+      if(state.pptAutoNext) schedulePptAutoNext();
+    }
+  };
+  const cyclePptThemeShortcut = ()=>{
+    const tBtn = document.getElementById('ppt-theme-toggle');
+    if(tBtn){
+      tBtn.click();
+      showPptSpeedHud('Theme: ' + getPptThemeLabel(state.pptTheme));
+    }
+  };
+  const adjustPptZoomByStep = (delta)=>{
+    const cur = getPptZoomPercent(song, state.pptLinesPerSlide);
+    const next = Math.max(40, Math.min(150, cur + delta));
+    setPptZoomForCurrentMode(next);
+    showPptSpeedHud(next + '%');
+  };
   overlay.addEventListener('wheel', (e)=>{
+    // (2026-07-13) wheel: Fwd+wheel=zoom, Back+wheel=sections, Auto=speed, else slide step; prev: speed only
+    const fwdDown = pptFwdBtnHeld || ((e.buttons & 16) === 16);
+    const backDown = pptBackBtnHeld || ((e.buttons & 8) === 8);
+    if(fwdDown && Math.abs(e.deltaY) > 2){
+      e.preventDefault();
+      e.stopPropagation();
+      pptFwdBtnUsedZoom = true;
+      const now = Date.now();
+      if(now - lastWheelZoomAt < 70) return;
+      lastWheelZoomAt = now;
+      adjustPptZoomByStep(e.deltaY < 0 ? 5 : -5);
+      return;
+    }
+    if(backDown && Math.abs(e.deltaY) > 2){
+      e.preventDefault();
+      e.stopPropagation();
+      pptBackBtnUsed = true;
+      const now = Date.now();
+      if(now - lastWheelZoomAt < 180) return;
+      lastWheelZoomAt = now;
+      jumpPptSectionByStep(e.deltaY > 0 ? 1 : -1);
+      return;
+    }
+    if(Math.abs(e.deltaY) >= Math.abs(e.deltaX) && Math.abs(e.deltaY) > 4){
+      e.preventDefault();
+      const now = Date.now();
+      if(state.pptAutoNext){
+        if(now - lastWheelSpeedAt < 110) return;
+        lastWheelSpeedAt = now;
+        adjustPptAutoSpeed(e.deltaY < 0 ? 0.5 : -0.5);
+      } else {
+        if(now - lastWheelSpeedAt < 120) return;
+        lastWheelSpeedAt = now;
+        if(e.deltaY > 0){ if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1); }
+        else { if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1); }
+      }
+      return;
+    }
     if(Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 25){
       e.preventDefault();
       const now = Date.now();
@@ -8456,7 +8668,8 @@ function wirePptOverlayEvents(song){
   }
 
   stage.onclick = (e)=>{
-    if(swipedRecently) return;
+    // (2026-07-13) block stage tap after thumb+click combo; prev: toggled controls/slide
+    if(swipedRecently || Date.now() < pptSideComboSuppressUntil || pptBackBtnHeld || pptFwdBtnHeld) return;
     if(state.pptBlanked && state.pptChromeHidden){
       toggleBlank();
       toggleCleanMode();
@@ -8503,25 +8716,111 @@ function wirePptOverlayEvents(song){
     }
   };
   window.addEventListener('keydown', window._pptKeyHandler, true);
-  // (2026-07-13) wire native Android & desktop mouse side buttons to prev/next song; prev: desktop only
+  // (2026-07-13) middle tap=Auto-Next, middle hold=Blank, Back+L=Theme, Fwd+L=Slide1, thumb=5m resume; prev: double-mid
+  let midHoldTimer = null;
+  let midHoldFired = false;
+  const togglePptAutoShortcut = ()=>{
+    if(state.pptAutoNext){
+      stopPptAutoNext();
+      showPptSpeedHud('Auto: OFF');
+    } else {
+      state.pptAutoNext = true;
+      syncPptAutoUi();
+      schedulePptAutoNext();
+      showPptSpeedHud('Auto: ' + formatAutoSec(state.pptAutoSecPerLine || 4));
+    }
+  };
+  // (2026-07-13) middle-wheel hold blanks screen and hides controls; prev: controls stayed visible
+  const togglePptMouseBlank = ()=>{
+    const turningOn = !state.pptBlanked;
+    toggleBlank();
+    if(turningOn && !state.pptChromeHidden) toggleCleanMode();
+  };
   window.__cbpPptSideBtn = (dir)=>{
     if(state.viewerDisplayMode !== 'ppt') return;
-    if(dir === 'prev' && prevSong) switchPptSong(prevSong, 0, 'prev');
-    else if(dir === 'next' && nextSong) switchPptSong(nextSong, 0, 'next');
+    if(dir === 'auto_toggle') togglePptAutoShortcut();
+    else if(dir === 'blank') togglePptMouseBlank();
+    else if(dir === 'zoom_in') adjustPptZoomByStep(5);
+    else if(dir === 'zoom_out') adjustPptZoomByStep(-5);
+    else if(dir === 'sec_next') jumpPptSectionByStep(1);
+    else if(dir === 'sec_prev') jumpPptSectionByStep(-1);
+    else if(dir === 'slide_first'){ goToSlide(0); showPptSpeedHud('Slide 1'); if(state.pptAutoNext) schedulePptAutoNext(); }
+    else if(dir === 'theme') cyclePptThemeShortcut();
+    else if(dir === 'prev' && prevSong) switchPptSong(prevSong, -1, 'prev');
+    else if(dir === 'next' && nextSong) switchPptSong(nextSong, -1, 'next');
   };
   window._pptMouseSideDown = (e)=>{
     if(state.viewerDisplayMode !== 'ppt') return;
-    if(e.button === 3){
+    // (2026-07-13) detect thumb hold via flag or e.buttons & suppress click; prev: leaked click
+    const fwdDown = pptFwdBtnHeld || ((e.buttons & 16) === 16);
+    const backDown = pptBackBtnHeld || ((e.buttons & 8) === 8);
+    if(e.button === 0 && (fwdDown || backDown)){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if(prevSong) switchPptSong(prevSong, 0, 'prev');
+      pptSideComboSuppressUntil = Date.now() + 480;
+      isMouseDragging = false;
+      markSwiped();
+      if(fwdDown){
+        pptFwdBtnUsedZoom = true;
+        goToSlide(0);
+        showPptSpeedHud('Slide 1');
+        if(state.pptAutoNext) schedulePptAutoNext();
+      } else if(backDown){
+        pptBackBtnUsed = true;
+        cyclePptThemeShortcut();
+      }
+      return;
+    }
+    if(e.button === 1){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      midHoldFired = false;
+      clearTimeout(midHoldTimer);
+      midHoldTimer = setTimeout(()=>{
+        midHoldTimer = null;
+        midHoldFired = true;
+        togglePptMouseBlank();
+      }, 550);
+    } else if(e.button === 3){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      pptBackBtnHeld = true;
+      pptBackBtnUsed = false;
     } else if(e.button === 4){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if(nextSong) switchPptSong(nextSong, 0, 'next');
+      pptFwdBtnHeld = true;
+      pptFwdBtnUsedZoom = false;
     }
   };
   window._pptMouseSideBlock = (e)=>{
     if(state.viewerDisplayMode !== 'ppt') return;
-    if(e.button === 3 || e.button === 4){
+    if(e.button === 0 && e.type === 'mouseup' && (Date.now() < pptSideComboSuppressUntil || pptBackBtnUsed || pptFwdBtnUsedZoom)){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      markSwiped();
+      return;
+    }
+    if(e.button === 1 && e.type === 'mouseup'){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      clearTimeout(midHoldTimer);
+      midHoldTimer = null;
+      if(!midHoldFired) togglePptAutoShortcut();
+      midHoldFired = false;
+      return;
+    }
+    if(e.button === 3 && e.type === 'mouseup'){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      const used = pptBackBtnUsed;
+      pptBackBtnHeld = false;
+      pptBackBtnUsed = false;
+      if(!used && prevSong) switchPptSong(prevSong, -1, 'prev');
+      return;
+    }
+    if(e.button === 4 && e.type === 'mouseup'){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      const used = pptFwdBtnUsedZoom;
+      pptFwdBtnHeld = false;
+      pptFwdBtnUsedZoom = false;
+      if(!used && nextSong) switchPptSong(nextSong, -1, 'next');
+      return;
+    }
+    if(e.button === 1 || e.button === 3 || e.button === 4){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     }
   };
@@ -8555,6 +8854,200 @@ function setActiveViewerFontSize(song, size){
   const mode = state.viewerDisplayMode === 'lyrics' ? 'lyrics' : 'chords';
   if(!song.viewerFontSizes || typeof song.viewerFontSizes !== 'object') song.viewerFontSizes = {};
   song.viewerFontSizes[bucket + '_' + mode] = size;
+}
+// (2026-07-13) 3D CSS mouse drawings cheat sheet modal for PPT remote; prev: none
+function openPptMouseGuideModal(){
+  const existing = document.getElementById('ppt-mouse-guide-modal');
+  if(existing) existing.remove();
+  const items = [
+    {
+      hl: 'hl-left hl-corner', cue: 'corner', badge: '4 Corners',
+      title: 'Corner Left Click', action: 'Next Slide',
+      desc: 'Rest cursor in any of the 4 screen corners and left click to advance.'
+    },
+    {
+      hl: 'hl-right hl-corner', cue: 'corner', badge: '4 Corners',
+      title: 'Corner Right Click', action: 'Previous Slide',
+      desc: 'Rest cursor in any of the 4 screen corners and right click to go back.'
+    },
+    {
+      hl: 'hl-wheel-scroll', cue: 'scroll', badge: 'Scroll',
+      title: 'Scroll Wheel Up / Down', action: 'Step Slide  or  Auto Speed',
+      desc: 'Steps 1 slide per notch when Auto-Next is OFF, or adjusts speed (±0.5s) when ON.'
+    },
+    {
+      hl: 'hl-wheel', cue: 'ring', badge: 'Single Click',
+      title: 'Scroll Wheel Click', action: 'Toggle Auto-Next ON / OFF',
+      desc: 'Quickly press the scroll wheel once to start or stop Auto-Next slideshow.'
+    },
+    {
+      hl: 'hl-wheel-hold', cue: 'ring', badge: 'Hold 0.5s',
+      title: 'Scroll Wheel Hold', action: 'Blank / Blackout Screen',
+      desc: 'Press and hold the scroll wheel for half a second to hide or restore lyrics.'
+    },
+    {
+      hl: 'hl-back', cue: '', badge: 'Tap',
+      title: 'Rear Thumb Button', action: 'Previous Song',
+      desc: 'Switches to the previous song in the folder (resumes slide if within 5 min).'
+    },
+    {
+      hl: 'hl-fwd', cue: '', badge: 'Tap',
+      title: 'Front Thumb Button', action: 'Next Song',
+      desc: 'Switches to the next song in the folder (resumes slide if within 5 min).'
+    },
+    {
+      hl: 'hl-fwd hl-wheel-scroll', cue: 'scroll', badge: 'Hold + Scroll',
+      title: 'Front Thumb + Wheel', action: 'Zoom Lyrics In / Out (±5%)',
+      desc: 'Hold the front side button and roll the wheel to resize PPT lyrics live.'
+    },
+    {
+      hl: 'hl-back hl-wheel-scroll', cue: 'scroll', badge: 'Hold + Scroll',
+      title: 'Rear Thumb + Wheel', action: 'Jump Song Sections',
+      desc: 'Hold the rear side button and roll the wheel to jump between Verse, Chorus & Bridge.'
+    },
+    {
+      hl: 'hl-fwd hl-left', cue: '', badge: 'Hold + Click',
+      title: 'Front Thumb + Left Click', action: 'Jump to Slide 1',
+      desc: 'Hold the front side button and left click to restart the current song at Slide 1.'
+    },
+    {
+      hl: 'hl-back hl-left', cue: '', badge: 'Hold + Click',
+      title: 'Rear Thumb + Left Click', action: 'Cycle PPT Theme',
+      desc: 'Hold the rear side button and left click to switch Dark, Navy, or Light theme.'
+    },
+    {
+      hl: 'hl-left', cue: 'drag', badge: 'Drag Down',
+      title: 'Left Click + Drag Down', action: 'Exit PPT Mode',
+      desc: 'Click anywhere on the slide and drag downward to close PPT presentation.'
+    }
+  ];
+  // (2026-07-13) ergonomic 3D-shaded SVG mouse with conditional thumb buttons; prev: CSS boxes
+  const renderMouseSvg = (hlStr)=>{
+    const hasLeft  = hlStr.includes('hl-left');
+    const hasRight = hlStr.includes('hl-right');
+    const hasWheel = hlStr.includes('hl-wheel');
+    const hasFwd   = hlStr.includes('hl-fwd');
+    const hasBack  = hlStr.includes('hl-back');
+    const showThumbs = hasFwd || hasBack;
+    return `
+      <svg class="mouse-svg-3d" viewBox="0 0 100 100" aria-hidden="true">
+        <g transform="rotate(-11 50 50)">
+          <!-- Soft floor shadow -->
+          <ellipse cx="52" cy="88" rx="25" ry="7" fill="rgba(0,0,0,0.45)"/>
+          <!-- 3D extruded dark lower base -->
+          <path d="M27,42 C26,18 36,10 50,10 C64,10 74,18 73,42 C74,64 70,84 50,86 C30,84 26,64 27,42 Z"
+                transform="translate(-3, 5)" fill="#0b0e15" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+          <!-- Main contoured ergonomic shell -->
+          <path d="M27,42 C26,18 36,10 50,10 C64,10 74,18 73,42 C74,64 70,84 50,86 C30,84 26,64 27,42 Z"
+                fill="url(#mg-shell-grad)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+          <!-- Left click button -->
+          <path class="${hasLeft ? 'mouse-svg-active-gold' : ''}"
+                d="M48.5,11.5 C36.5,11.8 28.5,19.2 28.2,40.5 L48.5,40.5 Z"
+                fill="${hasLeft ? 'url(#mg-gold-grad)' : 'url(#mg-btn-grad)'}"
+                stroke="${hasLeft ? '#fef9c3' : 'rgba(255,255,255,0.12)'}" stroke-width="1"/>
+          <!-- Right click button -->
+          <path class="${hasRight ? 'mouse-svg-active-gold' : ''}"
+                d="M51.5,11.5 C63.5,11.8 71.5,19.2 71.8,40.5 L51.5,40.5 Z"
+                fill="${hasRight ? 'url(#mg-gold-grad)' : 'url(#mg-btn-grad)'}"
+                stroke="${hasRight ? '#fef9c3' : 'rgba(255,255,255,0.12)'}" stroke-width="1"/>
+          <!-- Sculpted palm ridge highlight -->
+          <path d="M35,54 C42,48 58,48 65,54" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1.4" stroke-linecap="round"/>
+          <!-- Scroll wheel recessed well -->
+          <rect x="45.2" y="16.5" width="9.6" height="20" rx="4.8" fill="#090c12" stroke="rgba(255,255,255,0.14)" stroke-width="0.9"/>
+          <!-- Textured 3D scroll wheel -->
+          <g class="${hasWheel ? 'mouse-svg-active-blue' : ''}">
+            <rect x="46.8" y="18.5" width="6.4" height="16" rx="3.2" fill="${hasWheel ? 'url(#mg-wheel-grad)' : '#475166'}"/>
+            <line x1="47.4" y1="22" x2="52.6" y2="22" stroke="rgba(0,0,0,0.45)" stroke-width="1"/>
+            <line x1="47.4" y1="25" x2="52.6" y2="25" stroke="rgba(0,0,0,0.45)" stroke-width="1"/>
+            <line x1="47.4" y1="28" x2="52.6" y2="28" stroke="rgba(0,0,0,0.45)" stroke-width="1"/>
+            <line x1="47.4" y1="31" x2="52.6" y2="31" stroke="rgba(0,0,0,0.45)" stroke-width="1"/>
+          </g>
+          ${showThumbs ? `
+            <!-- Sleek contoured front & rear side thumb buttons -->
+            <path class="${hasFwd ? 'mouse-svg-active-gold' : ''}"
+                  d="M26.5,31 C22.5,31.5 22,34 22,38.5 C22,42 22.8,43.8 26.5,44 Z"
+                  fill="${hasFwd ? 'url(#mg-gold-grad)' : '#3b4458'}"
+                  stroke="${hasFwd ? '#fef9c3' : 'rgba(255,255,255,0.28)'}" stroke-width="1.1"/>
+            <path class="${hasBack ? 'mouse-svg-active-gold' : ''}"
+                  d="M26.5,46.5 C22.5,47 22,49.5 22,54 C22,57.5 22.8,59.3 26.5,59.5 Z"
+                  fill="${hasBack ? 'url(#mg-gold-grad)' : '#3b4458'}"
+                  stroke="${hasBack ? '#fef9c3' : 'rgba(255,255,255,0.28)'}" stroke-width="1.1"/>
+          ` : ''}
+        </g>
+      </svg>
+    `;
+  };
+  const renderCue = (c)=>{
+    if(c === 'scroll') return '<span class="mouse-3d-cue mouse-3d-scroll-arrows">⇅</span>';
+    if(c === 'ring') return '<span class="mouse-3d-cue mouse-3d-hold-ring"></span>';
+    if(c === 'drag') return '<span class="mouse-3d-cue mouse-3d-drag-arrow">↓</span>';
+    if(c === 'corner') return '<span class="mouse-3d-cue mouse-3d-corner-mini"></span>';
+    return '';
+  };
+  const modal = document.createElement('div');
+  modal.id = 'ppt-mouse-guide-modal';
+  modal.className = 'modal-backdrop';
+  modal.style.zIndex = '99999';
+  modal.innerHTML = `
+    <svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
+      <defs>
+        <linearGradient id="mg-shell-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#374056"/>
+          <stop offset="50%" stop-color="#1d2332"/>
+          <stop offset="100%" stop-color="#11151f"/>
+        </linearGradient>
+        <linearGradient id="mg-btn-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#455069"/>
+          <stop offset="100%" stop-color="#272e3f"/>
+        </linearGradient>
+        <linearGradient id="mg-gold-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fef08a"/>
+          <stop offset="55%" stop-color="#facc15"/>
+          <stop offset="100%" stop-color="#d97706"/>
+        </linearGradient>
+        <linearGradient id="mg-wheel-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#bae6fd"/>
+          <stop offset="55%" stop-color="#38bdf8"/>
+          <stop offset="100%" stop-color="#2563eb"/>
+        </linearGradient>
+      </defs>
+    </svg>
+    <div class="modal-sheet mouse-guide-sheet" role="dialog" aria-label="PPT Mouse Shortcuts">
+      <div class="mouse-guide-head">
+        <div>
+          <div class="mouse-guide-head-title">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>
+            <span>PPT Mouse Remote Shortcuts</span>
+          </div>
+          <div class="mouse-guide-sub">Quick reference for operating slides while singing · Cursor auto-hides after 2s</div>
+        </div>
+        <button class="icon-btn" id="btn-close-mouse-guide" aria-label="Close">${iconClose()}</button>
+      </div>
+      <div class="mouse-guide-grid">
+        ${items.map(it => `
+          <div class="mouse-guide-card">
+            <div class="mouse-3d-stage ${it.hl}">
+              ${renderMouseSvg(it.hl)}
+              ${renderCue(it.cue)}
+            </div>
+            <div class="mouse-guide-info">
+              <div class="mouse-guide-title">
+                <span>${it.title}</span>
+                <span class="mouse-guide-badge">${it.badge}</span>
+              </div>
+              <div class="mouse-guide-action">${it.action}</div>
+              <div class="mouse-guide-desc">${it.desc}</div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  const close = ()=> modal.remove();
+  modal.addEventListener('click', (e)=>{ if(e.target === modal) close(); });
+  const closeBtn = modal.querySelector('#btn-close-mouse-guide');
+  if(closeBtn) closeBtn.onclick = close;
 }
 function renderViewer(){
   stopActiveMelodyPlayback();
@@ -8640,6 +9133,10 @@ function renderViewer(){
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cleanSongTitleForDisplay(song.title))}</span>
       </h1>
       <button class="icon-btn viewer-nav-chevron" id="btn-next-song" ${nextSong?'':'disabled'} title="${nextSong?escapeHtml(nextSong.title):'No next song'}">${iconChevronRight()}</button>
+      <!-- (2026-07-13) mouse shortcuts info button left of horizontal PPT icon; prev: none -->
+      <button class="icon-btn viewer-ppt-quick-btn viewer-mouse-guide-btn" id="btn-viewer-mouse-guide" title="PPT Mouse Shortcuts">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>
+      </button>
       <!-- (2026-07-13) one-tap PPT button in viewer topbar when horizontal; prev: menu only -->
       <button class="icon-btn viewer-ppt-quick-btn" id="btn-viewer-ppt-quick" title="Open PPT Mode">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
@@ -9366,6 +9863,12 @@ function renderViewer(){
   }
 
   // (2026-07-13) wire sticky piano toggle, key audio, and corner triple tap; prev: none
+  // (2026-07-13) wire horizontal PPT mouse shortcuts guide modal; prev: none
+  const btnViewerMouseGuide = document.getElementById('btn-viewer-mouse-guide');
+  if(btnViewerMouseGuide) btnViewerMouseGuide.onclick = (e)=>{
+    e.stopPropagation();
+    openPptMouseGuideModal();
+  };
   // (2026-07-13) wire horizontal one-tap PPT button; prev: none
   const btnViewerPptQuick = document.getElementById('btn-viewer-ppt-quick');
   if(btnViewerPptQuick) btnViewerPptQuick.onclick = (e)=>{
@@ -15093,17 +15596,13 @@ let unsubscribeSnapshot = null;
 function subscribeRealtimeSync(){
   if(!FIREBASE_READY || !firebaseUser) return;
   if(unsubscribeSnapshot){ unsubscribeSnapshot(); unsubscribeSnapshot = null; }
-  let isFirstSnapshot = true;
+  // (2026-07-13) apply first snapshot diff instead of dropping it so remote edits sync live; prev: skipped first snap
   try{
-    // (2026-07-13) sync realtime snapshot with canonicalDocId; prev: firebaseUser.uid
+    if(!firebase.auth || !firebase.auth().currentUser) return;
     const canonicalDocId = getCanonicalUserDocId(firebaseUser);
     unsubscribeSnapshot = firebase.firestore().collection('users').doc(canonicalDocId).collection('data')
       .onSnapshot((snap) => {
         if(snap.metadata && snap.metadata.hasPendingWrites) return;
-        if(isFirstSnapshot){
-          isFirstSnapshot = false;
-          if(state.songs && state.songs.length > 0) return;
-        }
         let changed = false;
         snap.docChanges().forEach((change) => {
           const docId = change.doc.id;
@@ -15422,7 +15921,7 @@ function subscribeRealtimeSync(){
         }
         // (2026-07-13) merge imported flag, speed & details on existing song; prev: folders only
         if(draft._hasCbpMeta){
-          const mergeKeys = ['flag','artist','key','capo','tempo','timeSig','style','instrument','favorite','transposeOffset','viewerScrollSpeed','viewerScrollSpeeds','viewerAutoscrollByDevice','scrollDelay','viewerFontSize','viewerFontSizes','introMelody','introMelodyCollapsed','hideCueCard','pptZooms','pptLinesPerSlide','pptLinesByDevice','pptSlideIndex','psalmLyrics','psalmSlots'];
+          const mergeKeys = ['flag','artist','key','capo','tempo','timeSig','style','instrument','favorite','transposeOffset','viewerScrollSpeed','viewerScrollSpeeds','viewerAutoscrollByDevice','scrollDelay','viewerFontSize','viewerFontSizes','introMelody','introMelodyCollapsed','hideCueCard','pptZooms','pptAutoSpeeds','pptLinesPerSlide','pptLinesByDevice','pptSlideIndex','psalmLyrics','psalmSlots'];
           for(const k of mergeKeys){
             if(draft[k] !== undefined && JSON.stringify(existing[k]) !== JSON.stringify(draft[k])){
               existing[k] = draft[k];

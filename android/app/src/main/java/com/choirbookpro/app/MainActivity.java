@@ -5,11 +5,15 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.capacitorjs.plugins.app.AppPlugin;
 import com.getcapacitor.BridgeActivity;
 import java.io.ByteArrayOutputStream;
@@ -20,16 +24,30 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends BridgeActivity {
     public static volatile String pendingImportFilename = null;
     public static volatile String pendingImportContent = null;
-    // (2026-07-13) intercept Android mouse side buttons in PPT mode; prev: triggered Back exit
+    // (2026-07-13) full Attack Shark mouse PPT combos on Android (tap/hold/scroll/chord); prev: basic 3/4
     public static volatile boolean pptModeActive = false;
     private long lastMouseSideBtnMs = 0L;
+    private boolean fwdBtnHeld = false;
+    private boolean fwdBtnUsed = false;
+    private boolean backBtnHeld = false;
+    private boolean backBtnUsed = false;
+    private boolean midBtnHeld = false;
+    private boolean midBtnHoldFired = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable midHoldRunnable = () -> {
+        if (midBtnHeld && pptModeActive) {
+            midBtnHoldFired = true;
+            emitPptMouseSide("blank");
+        }
+    };
 
     private void emitPptMouseSide(String dir) {
+        boolean noThrottle = "zoom_in".equals(dir) || "zoom_out".equals(dir) || "sec_next".equals(dir) || "sec_prev".equals(dir);
         long now = SystemClock.uptimeMillis();
-        if (now - lastMouseSideBtnMs < 180L) return;
-        lastMouseSideBtnMs = now;
+        if (!noThrottle && now - lastMouseSideBtnMs < 150L) return;
+        if (!noThrottle) lastMouseSideBtnMs = now;
         if (bridge != null && bridge.getWebView() != null) {
-            final String safeDir = "prev".equals(dir) ? "prev" : "next";
+            final String safeDir = dir;
             runOnUiThread(() -> bridge.getWebView().evaluateJavascript(
                 "(function(){ if(window.__cbpPptSideBtn) window.__cbpPptSideBtn('" + safeDir + "'); })();",
                 null
@@ -44,52 +62,120 @@ public class MainActivity extends BridgeActivity {
             boolean fromMouse = (event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
                 || (event.getSource() & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
             if (kc == KeyEvent.KEYCODE_FORWARD) {
-                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) emitPptMouseSide("next");
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    fwdBtnHeld = true;
+                    fwdBtnUsed = false;
+                } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                    boolean used = fwdBtnUsed;
+                    fwdBtnHeld = false;
+                    fwdBtnUsed = false;
+                    if (!used) emitPptMouseSide("next");
+                }
                 return true;
             }
             if (kc == KeyEvent.KEYCODE_BACK && fromMouse) {
-                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) emitPptMouseSide("prev");
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    backBtnHeld = true;
+                    backBtnUsed = false;
+                } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                    boolean used = backBtnUsed;
+                    backBtnHeld = false;
+                    backBtnUsed = false;
+                    if (!used) emitPptMouseSide("prev");
+                }
                 return true;
             }
         }
         return super.dispatchKeyEvent(event);
     }
 
-    @Override
-    public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (pptModeActive && event != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
-                int btn = event.getActionButton();
-                if (btn == MotionEvent.BUTTON_BACK) {
-                    if (action == MotionEvent.ACTION_BUTTON_PRESS) emitPptMouseSide("prev");
+    private boolean handleMouseButtons(MotionEvent event) {
+        if (!pptModeActive || event == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;
+        int action = event.getActionMasked();
+        // (2026-07-13) swallow mouse touch events during thumb-button combos; prev: leaked click to stage
+        boolean fromMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+            || event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE);
+        if (fromMouse && (fwdBtnHeld || backBtnHeld)
+            && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
+            return true;
+        }
+        if (action == MotionEvent.ACTION_SCROLL) {
+            float vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            if (Math.abs(vScroll) > 0.01f) {
+                if (fwdBtnHeld) {
+                    fwdBtnUsed = true;
+                    emitPptMouseSide(vScroll > 0 ? "zoom_in" : "zoom_out");
                     return true;
                 }
-                if (btn == MotionEvent.BUTTON_FORWARD) {
-                    if (action == MotionEvent.ACTION_BUTTON_PRESS) emitPptMouseSide("next");
+                if (backBtnHeld) {
+                    backBtnUsed = true;
+                    emitPptMouseSide(vScroll < 0 ? "sec_next" : "sec_prev");
                     return true;
                 }
             }
+            return false;
         }
+        if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+            int btn = event.getActionButton();
+            if (btn == MotionEvent.BUTTON_PRIMARY && (fwdBtnHeld || backBtnHeld)) {
+                if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                    if (fwdBtnHeld) { fwdBtnUsed = true; emitPptMouseSide("slide_first"); }
+                    else if (backBtnHeld) { backBtnUsed = true; emitPptMouseSide("theme"); }
+                }
+                return true;
+            }
+            if (btn == MotionEvent.BUTTON_BACK) {
+                if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                    backBtnHeld = true;
+                    backBtnUsed = false;
+                } else {
+                    boolean used = backBtnUsed;
+                    backBtnHeld = false;
+                    backBtnUsed = false;
+                    if (!used) emitPptMouseSide("prev");
+                }
+                return true;
+            }
+            if (btn == MotionEvent.BUTTON_FORWARD) {
+                if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                    fwdBtnHeld = true;
+                    fwdBtnUsed = false;
+                } else {
+                    boolean used = fwdBtnUsed;
+                    fwdBtnHeld = false;
+                    fwdBtnUsed = false;
+                    if (!used) emitPptMouseSide("next");
+                }
+                return true;
+            }
+            if (btn == MotionEvent.BUTTON_TERTIARY) {
+                if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                    midBtnHeld = true;
+                    midBtnHoldFired = false;
+                    mainHandler.removeCallbacks(midHoldRunnable);
+                    mainHandler.postDelayed(midHoldRunnable, 550L);
+                } else {
+                    mainHandler.removeCallbacks(midHoldRunnable);
+                    boolean fired = midBtnHoldFired;
+                    midBtnHeld = false;
+                    midBtnHoldFired = false;
+                    if (!fired) emitPptMouseSide("auto_toggle");
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (handleMouseButtons(event)) return true;
         return super.dispatchGenericMotionEvent(event);
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (pptModeActive && event != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
-                int btn = event.getActionButton();
-                if (btn == MotionEvent.BUTTON_BACK) {
-                    if (action == MotionEvent.ACTION_BUTTON_PRESS) emitPptMouseSide("prev");
-                    return true;
-                }
-                if (btn == MotionEvent.BUTTON_FORWARD) {
-                    if (action == MotionEvent.ACTION_BUTTON_PRESS) emitPptMouseSide("next");
-                    return true;
-                }
-            }
-        }
+        if (handleMouseButtons(event)) return true;
         return super.dispatchTouchEvent(event);
     }
 
@@ -98,6 +184,14 @@ public class MainActivity extends BridgeActivity {
         // (2026-07-13) let capacitor auto-register plugins with config; prev: manual
         registerPlugin(GoogleOneTapPlugin.class);
         super.onCreate(savedInstanceState);
+        // (2026-07-13) force white status bar icons on dark app theme; prev: dark icons on some phones
+        try {
+            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (wic != null) {
+                wic.setAppearanceLightStatusBars(false);
+                wic.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Exception ignored) {}
         captureIncomingGsmaIntent(getIntent());
     }
 
