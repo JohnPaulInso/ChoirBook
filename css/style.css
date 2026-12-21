@@ -1619,9 +1619,17 @@ body.theme-light .dropdown-item:active {
 .ppt-next-preview.is-empty {
   display: none;
 }
-/* Blank screen & clean projector mode */
+/* (2026-07-13) force pure OLED #000 black on PPT blank & trailing end slide; prev: kept theme bg */
+.ppt-presentation-overlay.is-blanked,
+.ppt-presentation-overlay.is-end-blank-slide {
+  background: #000000 !important;
+}
+.ppt-presentation-overlay.is-blanked .ppt-progress-track,
 .ppt-presentation-overlay.is-blanked .ppt-slide-content,
-.ppt-presentation-overlay.is-blanked .ppt-next-preview {
+.ppt-presentation-overlay.is-blanked .ppt-next-preview,
+.ppt-presentation-overlay.is-end-blank-slide .ppt-progress-track,
+.ppt-presentation-overlay.is-end-blank-slide .ppt-slide-content,
+.ppt-presentation-overlay.is-end-blank-slide .ppt-next-preview {
   visibility: hidden;
 }
 .ppt-presentation-overlay.is-clean-mode .ppt-topbar,
@@ -2419,6 +2427,19 @@ body.theme-light .ptr-spinner {
 .ppt-overlay.ppt-theme-light .ppt-lyric-line.voice-women {
   color: #be185d !important;
 }
+/* (2026-07-13) soft light green Priest lines in Dark/Navy PPT & deep green in Light PPT; prev: white */
+.ppt-lyric-line.ppt-priest-line {
+  color: #a7f3d0 !important;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-lyric-line.ppt-priest-line {
+  color: #15803d !important;
+}
+/* (2026-07-13) hide any prior toasts/modals while PPT overlay is open; prev: remained visible */
+body:has(.ppt-presentation-overlay) .toast,
+body:has(.ppt-presentation-overlay) .modal-backdrop,
+body:has(.ppt-presentation-overlay) .modal-bg {
+  display: none !important;
+}
 /* (2026-07-13) moderate auto-generated PPT title slide font size; prev: 1.18em */
 .ppt-lyric-line.ppt-title-slide-line {
   font-size: 0.72em;
@@ -2692,30 +2713,52 @@ body.is-ppt-only-account #menu-export {
   padding-left: max(12px, env(safe-area-inset-left)) !important;
   padding-right: max(12px, env(safe-area-inset-right)) !important;
 }
-/* (2026-07-13) position Auto-Next speed HUD near bottom below lyrics; prev: center 50% */
+/* (2026-07-13) ultra-subtle projection HUD near bottom; prev: bright bordered 16px pill */
 .ppt-speed-hud {
   position: absolute;
-  bottom: 48px;
+  bottom: 22px;
   left: 50%;
-  transform: translateX(-50%) scale(0.92);
+  transform: translateX(-50%) scale(0.96);
   z-index: 60;
-  padding: 7px 18px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(15, 18, 24, 0.88);
-  border: 1.5px solid var(--accent);
-  color: #fff;
+  background: rgba(15, 18, 24, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.78);
   font-family: 'Manrope', 'Roboto', sans-serif;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.35px;
   pointer-events: none;
   opacity: 0;
   transition: opacity 160ms ease, transform 160ms ease;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
 }
 .ppt-speed-hud.is-visible {
-  opacity: 1;
+  opacity: 0.55;
   transform: translateX(-50%) scale(1);
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-speed-hud {
+  background: rgba(15, 23, 42, 0.1);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: rgba(15, 23, 42, 0.68);
+}
+/* (2026-07-13) larger readable HUD for Auto-Next speed numbers at distance; prev: 14px */
+.ppt-speed-hud.is-auto-hud {
+  bottom: 26px;
+  font-size: clamp(20px, 2.4vw, 28px);
+  font-weight: 800;
+  padding: 8px 22px;
+  background: rgba(15, 18, 24, 0.78);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: rgba(255, 255, 255, 0.96);
+}
+.ppt-speed-hud.is-auto-hud.is-visible {
+  opacity: 0.92;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-speed-hud.is-auto-hud {
+  background: rgba(15, 23, 42, 0.2);
+  border-color: rgba(15, 23, 42, 0.28);
+  color: rgba(15, 23, 42, 0.92);
 }
 
 /* (2026-07-13) auto-hide PPT cursor after 2s stillness + subtle Auto-Next bottom pulse; prev: none */
@@ -2800,6 +2843,19 @@ body.is-ppt-only-account #menu-export {
   border: 1px solid var(--line);
   position: relative;
   min-height: 112px;
+}
+/* (2026-07-13) section dividers & full-width single cards for paired mouse guide; prev: flat grid */
+.mouse-guide-section-label {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 4px 2px 0;
+}
+.mouse-guide-card.is-wide {
+  grid-column: 1 / -1;
 }
 /* (2026-07-13) sleek 3D-shaded ergonomic SVG mouse diagrams; prev: blocky CSS boxes */
 .mouse-3d-stage {

@@ -102,14 +102,15 @@ public class MainActivity extends BridgeActivity {
         if (action == MotionEvent.ACTION_SCROLL) {
             float vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
             if (Math.abs(vScroll) > 0.01f) {
+                // (2026-07-13) swap thumb+scroll: Front=sections, Rear=zoom; prev: Front=zoom, Rear=sections
                 if (fwdBtnHeld) {
                     fwdBtnUsed = true;
-                    emitPptMouseSide(vScroll > 0 ? "zoom_in" : "zoom_out");
+                    emitPptMouseSide(vScroll < 0 ? "sec_next" : "sec_prev");
                     return true;
                 }
                 if (backBtnHeld) {
                     backBtnUsed = true;
-                    emitPptMouseSide(vScroll < 0 ? "sec_next" : "sec_prev");
+                    emitPptMouseSide(vScroll > 0 ? "zoom_in" : "zoom_out");
                     return true;
                 }
             }
@@ -121,6 +122,14 @@ public class MainActivity extends BridgeActivity {
                 if (action == MotionEvent.ACTION_BUTTON_PRESS) {
                     if (fwdBtnHeld) { fwdBtnUsed = true; emitPptMouseSide("slide_first"); }
                     else if (backBtnHeld) { backBtnUsed = true; emitPptMouseSide("theme"); }
+                }
+                return true;
+            }
+            // (2026-07-13) Front+Right=last slide, Rear+Right=cycle 1L-4L; prev: Front only
+            if (btn == MotionEvent.BUTTON_SECONDARY && (fwdBtnHeld || backBtnHeld)) {
+                if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                    if (fwdBtnHeld) { fwdBtnUsed = true; emitPptMouseSide("slide_last"); }
+                    else if (backBtnHeld) { backBtnUsed = true; emitPptMouseSide("lines"); }
                 }
                 return true;
             }

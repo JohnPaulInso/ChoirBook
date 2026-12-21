@@ -850,7 +850,8 @@ function extractVoiceLinePrefix(line){
 const ZW_MEN = '\u200B';
 const ZW_WOMEN = '\u200C';
 const ZW_ALL = '\u200D';
-const INLINE_VOICE_TAG_RE = /(^|\s)(?:(M|B|Men|Boys|Male)|(W|F|G|Women|Girls|Female)|(A|All|Both)):(?:\s+|(?=[(\[\"']))/gi;
+// (2026-07-13) match M:/W:/F:/A: before space or any char like ...; prev: space or quote/bracket only
+const INLINE_VOICE_TAG_RE = /(^|\s)(?:(M|B|Men|Boys|Male)|(W|F|G|Women|Girls|Female)|(A|All|Both)):(?:\s+|(?=\S))/gi;
 function encodeEditorVoiceMarkers(text){
   if(!text) return '';
   return String(text).split('\n').map(ln => {
@@ -1131,6 +1132,8 @@ const FirestoreAdapter = {
   },
   // (2026-07-13) force server source + 60s skew buffer so offline->online never reads stale cache; prev: cache get
   async getUpdatedSince(lastTs){
+    // (2026-07-13) skip cloud timestamp sync until Firebase Auth is active; prev: permission warning
+    if(typeof firebase === 'undefined' || !firebase.auth || !firebase.auth().currentUser) return null;
     try{
       let ref = this._col();
       if(lastTs && lastTs > 0){
@@ -7193,7 +7196,8 @@ function buildPptSlides(song, linesPerSlide){
       flushGroup();
       const p = extractPriestData(line);
       const t = (p.text || '').trim();
-      if(t) slides.push({ section: currentSection || p.role, lines: [t], voices: [null] });
+      // (2026-07-13) flag Priest slides for light-green PPT styling; prev: default text color
+      if(t) slides.push({ section: currentSection || p.role, lines: [t], voices: [null], isPriestSlide: true });
     } else if(cls === 'response'){
       flushGroup();
       const r = extractResponseData(line);
@@ -7235,6 +7239,8 @@ function buildPptSlides(song, linesPerSlide){
       if(!slides[0].section) slides[0].section = 'TITLE';
     }
   }
+  // (2026-07-13) append pure-black end slide after last lyric slide; prev: ended on lyrics
+  slides.push({ section: '', lines: [], voices: [], isEndBlankSlide: true });
   return slides;
 }
 
@@ -7426,44 +7432,66 @@ function getPptZoomPercent(song, linesCount){
   return (!isNaN(val) && val >= 40 && val <= 150) ? val : getDefaultPptZoom(key);
 }
 
-// (2026-07-13) auto-reset PPT slide to 0 after 5 minutes of inactivity; prev: 6 hours
+// (2026-07-13) reset finished PPT songs after 10s & mid-song after 5m; prev: 5m for all
 const PPT_SLIDE_STALE_MS = 5 * 60 * 1000;
-function isPptSlideFresh(ts){
+const PPT_FINISHED_STALE_MS = 10 * 1000;
+function isPptSlideFresh(ts, finished = false){
   if(typeof ts !== 'number' || ts <= 0) return false;
   const now = Date.now();
-  if((now - ts) > PPT_SLIDE_STALE_MS) return false;
+  const limit = finished ? PPT_FINISHED_STALE_MS : PPT_SLIDE_STALE_MS;
+  if((now - ts) > limit) return false;
   return new Date(ts).toDateString() === new Date(now).toDateString();
 }
-function savePptSlidePosition(song, idx){
+function savePptSlidePosition(song, idx, finished = false){
   if(!song) return;
   const now = Date.now();
   const safeIdx = Math.max(0, Number(idx) || 0);
   song.pptSlideIndex = safeIdx;
   song.pptSlideUpdatedAt = now;
+  song.pptSlideFinished = !!finished;
   try{
     const map = JSON.parse(localStorage.getItem('ui:pptSlidePositions') || '{}') || {};
-    map[song.id] = { slide: safeIdx, ts: now };
+    map[song.id] = { slide: safeIdx, ts: now, finished: !!finished };
     localStorage.setItem('ui:pptSlidePositions', JSON.stringify(map));
     localStorage.setItem('ui:pptLastUsedAt', String(now));
   }catch(e){}
 }
 function getFreshPptSlideIndex(song){
   if(!song) return 0;
+  // (2026-07-13) treat both last lyric slide & black slide as finished (10s reset); prev: black slide only
+  const slds = buildPptSlides(song, getSongPptLines(song));
+  const isAtEnd = (idx)=> slds.length > 2 && idx >= slds.length - 2;
+  const clampFromEndBlank = (idx)=>{
+    const clamped = Math.max(0, Math.min(idx, slds.length - 1));
+    if(slds[clamped] && slds[clamped].isEndBlankSlide) return Math.max(0, slds.length - 2);
+    return clamped;
+  };
   try{
     const map = JSON.parse(localStorage.getItem('ui:pptSlidePositions') || '{}') || {};
     const entry = map[song.id];
-    if(entry && typeof entry === 'object' && typeof entry.slide === 'number' && isPptSlideFresh(entry.ts)){
-      return Math.max(0, entry.slide);
+    if(entry && typeof entry === 'object' && typeof entry.slide === 'number'){
+      const finished = !!entry.finished || isAtEnd(entry.slide);
+      if(isPptSlideFresh(entry.ts, finished)) return clampFromEndBlank(entry.slide);
+      song.pptSlideIndex = 0;
+      song.pptSlideFinished = false;
+      return 0;
     }
   }catch(e){}
-  if(typeof song.pptSlideIndex === 'number' && song.pptSlideIndex >= 0 && isPptSlideFresh(song.pptSlideUpdatedAt)){
-    return song.pptSlideIndex;
+  if(typeof song.pptSlideIndex === 'number' && song.pptSlideIndex >= 0){
+    const finished = !!song.pptSlideFinished || isAtEnd(song.pptSlideIndex);
+    if(isPptSlideFresh(song.pptSlideUpdatedAt, finished)) return clampFromEndBlank(song.pptSlideIndex);
   }
   song.pptSlideIndex = 0;
+  song.pptSlideFinished = false;
   return 0;
 }
 
 function renderPptOverlayHtml(song){
+  // (2026-07-13) clear any prior toasts or modals when entering PPT mode; prev: stayed visible
+  state.modal = null;
+  if(_activeToastTimer){ clearTimeout(_activeToastTimer); _activeToastTimer = null; }
+  if(_activeToastEl){ _activeToastEl.remove(); _activeToastEl = null; }
+  document.querySelectorAll('.toast, .modal-backdrop, .modal-bg, #ppt-mouse-guide-modal').forEach(el => el.remove());
   if(state.viewerDisplayMode !== 'ppt' || !song) return '';
   const linesCount = Math.max(1, Math.min(4, parseInt(state.pptLinesPerSlide || 2, 10) || 2));
   const zoomPct = getPptZoomPercent(song, linesCount);
@@ -7486,10 +7514,12 @@ function renderPptOverlayHtml(song){
   const nextSong = currentIndex >= 0 && currentIndex < songList.length - 1 ? songList[currentIndex + 1] : null;
   const canFullscreen = !!(document.documentElement && (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen));
   const blankCls = state.pptBlanked ? 'is-blanked' : '';
+  // (2026-07-13) default PPT mode to clean no-buttons view; prev: controls visible
+  if(typeof state.pptChromeHidden !== 'boolean') state.pptChromeHidden = true;
   const cleanCls = state.pptChromeHidden ? 'is-clean-mode' : '';
   return `
     <!-- Full-screen PPT lyric overlay -->
-    <div class="ppt-presentation-overlay ${blankCls} ${cleanCls}" id="ppt-presentation-overlay" data-ppt-theme="${theme}" data-ppt-lines="${linesCount}">
+    <div class="ppt-presentation-overlay ${blankCls} ${cleanCls} ${slide && slide.isEndBlankSlide ? 'is-end-blank-slide' : ''}" id="ppt-presentation-overlay" data-ppt-theme="${theme}" data-ppt-lines="${linesCount}">
       <div class="ppt-inner-container" id="ppt-inner-container">
         <!-- PPT top controls bar -->
       <div class="ppt-topbar">
@@ -7553,10 +7583,10 @@ function renderPptOverlayHtml(song){
       <div id="ppt-song-swipe-pill" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:40;padding:7px 14px;border-radius:999px;background:rgba(17,19,24,0.88);border:1.5px solid rgba(255,255,255,0.22);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:0.2px;white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:border-color 140ms,color 140ms,background 140ms;"></div>
       <div class="ppt-slide-stage" id="ppt-slide-stage">
         <div class="ppt-slide-content ${state.pptSongEnterAnim === 'next' ? 'ppt-song-enter-next' : (state.pptSongEnterAnim === 'prev' ? 'ppt-song-enter-prev' : '')}" id="ppt-slide-content">
-          ${(isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>' : ''}
+          ${(isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide && !slide.isEndBlankSlide ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>' : ''}
           ${slide.lines.map((l, idx) => {
             const v = slide.voices && slide.voices[idx];
-            const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
+            const tCls = (slide.isTitleSlide ? ' ppt-title-slide-line' : '') + (slide.isPriestSlide ? ' ppt-priest-line' : '');
             const html = slide.isTitleSlide
               ? escapeHtml(String(l).toUpperCase())
               : renderInlineVoiceHtml(l, v, (chunk)=> escapeHtml(chunk.toUpperCase()), false);
@@ -7761,7 +7791,8 @@ function wirePptOverlayEvents(song){
   const syncSlideView = (shouldPersist = false)=>{
     if(state.pptSlideIndex < 0) state.pptSlideIndex = 0;
     if(state.pptSlideIndex >= slides.length) state.pptSlideIndex = slides.length - 1;
-    savePptSlidePosition(song, state.pptSlideIndex);
+    const isFinishedEnd = slides.length > 2 && state.pptSlideIndex >= slides.length - 2;
+    savePptSlidePosition(song, state.pptSlideIndex, isFinishedEnd);
     // (2026-07-13) save lines per device for this song; prev: global field
     setSongPptLines(song, state.pptLinesPerSlide);
     const slide = slides[state.pptSlideIndex];
@@ -7775,14 +7806,15 @@ function wirePptOverlayEvents(song){
     const prevBtn = document.getElementById('ppt-prev-btn');
     const nextBtn = document.getElementById('ppt-next-btn');
 
-    // (2026-07-13) show Responsorial Psalm label on psalm PPT slides; prev: lyrics only
-    const psalmLabelHtml = (isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide
+    // (2026-07-13) toggle pure-black trailing end slide & skip psalm label on it; prev: lyrics only
+    overlay.classList.toggle('is-end-blank-slide', !!(slide && slide.isEndBlankSlide));
+    const psalmLabelHtml = (isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide && !slide.isEndBlankSlide
       ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>'
       : '';
     // (2026-07-13) render uppercase lyrics with start & mid-line Men/Women spans; prev: whole-line only
     content.innerHTML = psalmLabelHtml + slide.lines.map((l, idx) => {
       const v = slide.voices && slide.voices[idx];
-      const tCls = slide.isTitleSlide ? ' ppt-title-slide-line' : '';
+      const tCls = (slide.isTitleSlide ? ' ppt-title-slide-line' : '') + (slide.isPriestSlide ? ' ppt-priest-line' : '');
       const html = slide.isTitleSlide
         ? escapeHtml(String(l).toUpperCase())
         : renderInlineVoiceHtml(l, v, (chunk)=> escapeHtml(chunk.toUpperCase()), false);
@@ -7806,6 +7838,8 @@ function wirePptOverlayEvents(song){
     if(shouldPersist) persistSongPptState(false);
   };
   const goToSlide = (nextIdx)=>{
+    // (2026-07-13) auto-wake Blank screen on any slide navigation; prev: stayed blank
+    if(state.pptBlanked) toggleBlank();
     if(nextIdx < 0 || nextIdx >= slides.length || nextIdx === state.pptSlideIndex) return;
     state.pptSlideIndex = nextIdx;
     // (2026-07-13) sync Psalm mini slide index on slide nav; prev: unsynced
@@ -7856,7 +7890,9 @@ function wirePptOverlayEvents(song){
   };
 
   const exitPpt = ()=>{
-    savePptSlidePosition(song, state.pptSlideIndex);
+    const onBlackExit = !!(slides[state.pptSlideIndex] && slides[state.pptSlideIndex].isEndBlankSlide);
+    const wasFinishedExit = onBlackExit || (slides.length > 2 && state.pptSlideIndex >= slides.length - 2);
+    savePptSlidePosition(song, onBlackExit ? Math.max(0, slides.length - 2) : state.pptSlideIndex, wasFinishedExit);
     // (2026-07-13) persist per-device lines on exit/switch; prev: shared field
     setSongPptLines(song, state.pptLinesPerSlide);
     // (2026-07-13) persist Psalm mini slide index on exit; prev: unsynced
@@ -7866,7 +7902,8 @@ function wirePptOverlayEvents(song){
     window.__cbpPptSideBtn = null;
     releasePptWakeLock();
     state.pptBlanked = false;
-    state.pptChromeHidden = false;
+    // (2026-07-13) reopen PPT in clean no-buttons mode by default; prev: false
+    state.pptChromeHidden = true;
     state.pptSectionsOpen = false;
     // (2026-07-13) unlock orientation on PPT exit; prev: unlock only
     try{
@@ -7928,9 +7965,15 @@ function wirePptOverlayEvents(song){
   // (2026-07-13) resume target song slide within 5-min timer on song switch; prev: forced slide 0
   const switchPptSong = (targetSong, targetSlide = -1, dir = null)=>{
     if(!targetSong) return;
-    savePptSlidePosition(song, state.pptSlideIndex);
+    // (2026-07-13) mark finished on last lyric or black slide (10s reset window); prev: black slide only
+    const onBlack = !!(slides[state.pptSlideIndex] && slides[state.pptSlideIndex].isEndBlankSlide);
+    const wasFinished = onBlack || (slides.length > 2 && state.pptSlideIndex >= slides.length - 2);
+    const leaveIdx = onBlack ? Math.max(0, slides.length - 2) : state.pptSlideIndex;
+    savePptSlidePosition(song, leaveIdx, wasFinished);
     setSongPptLines(song, state.pptLinesPerSlide);
     persistSongPptState(true);
+    // (2026-07-13) auto-wake Blank screen when switching songs; prev: stayed blank
+    state.pptBlanked = false;
     state.pptSectionsOpen = false;
     state.pptKeepOpenOnSwitch = true;
     state.pptSongEnterAnim = dir || (prevSong && targetSong.id === prevSong.id ? 'prev' : (nextSong && targetSong.id === nextSong.id ? 'next' : null));
@@ -8034,6 +8077,8 @@ function wirePptOverlayEvents(song){
   const showPptSpeedHud = (label)=>{
     const hud = document.getElementById('ppt-speed-hud');
     if(!hud) return;
+    // (2026-07-13) boost readability only for Auto/speed timer HUD; prev: all HUDs equally dim
+    hud.classList.toggle('is-auto-hud', /^(Auto:|\d+(?:\.\d+)?s$)/i.test(String(label || '').trim()));
     hud.textContent = label;
     hud.classList.add('is-visible');
     clearTimeout(pptSpeedHudTimer);
@@ -8439,9 +8484,9 @@ function wirePptOverlayEvents(song){
   const isInPptCorner = (clientX, clientY)=>{
     const r = overlay.getBoundingClientRect();
     const x = clientX - r.left, y = clientY - r.top;
-    // (2026-07-13) slightly tighten PPT corner mouse zones (72-110px); prev: 90-140px
-    const cw = Math.min(110, Math.max(72, Math.round(r.width * 0.12)));
-    const ch = Math.min(110, Math.max(72, Math.round(r.height * 0.16)));
+    // (2026-07-13) restore 16% PPT corner mouse zones (90-140px); prev: 12% (72-110px)
+    const cw = Math.min(140, Math.max(90, Math.round(r.width * 0.16)));
+    const ch = Math.min(140, Math.max(90, Math.round(r.height * 0.16)));
     const nearLeft = x <= cw, nearRight = x >= (r.width - cw);
     const nearTop = y <= ch, nearBottom = y >= (r.height - ch);
     return (nearLeft || nearRight) && (nearTop || nearBottom);
@@ -8524,9 +8569,10 @@ function wirePptOverlayEvents(song){
     isMouseDragging = false;
     if(isMouseDismiss){ isMouseDismiss = false; resetPptDismissVisual(); }
   });
-  // (2026-07-13) suppress browser context menu everywhere in PPT mode; prev: corners only
+  // (2026-07-13) suppress contextmenu & skip corner prev during thumb combo; prev: fired corner prev
   overlay.addEventListener('contextmenu', (e)=>{
     e.preventDefault();
+    if(Date.now() < pptSideComboSuppressUntil || pptFwdBtnHeld || pptBackBtnHeld) return;
     if(e.target && e.target.closest('.ppt-float-nav')) return;
     if(isInPptCorner(e.clientX, e.clientY)){
       e.stopPropagation();
@@ -8577,6 +8623,14 @@ function wirePptOverlayEvents(song){
       showPptSpeedHud('Theme: ' + getPptThemeLabel(state.pptTheme));
     }
   };
+  // (2026-07-13) cycle 1L-4L lines per slide via Rear thumb + Right click; prev: none
+  const cyclePptLinesShortcut = ()=>{
+    const cur = state.pptLinesPerSlide || 2;
+    const next = cur >= 4 ? 1 : cur + 1;
+    const lBtn = overlay.querySelector('.ppt-lines-btn[data-ppt-lines="' + next + '"]');
+    if(lBtn) lBtn.click();
+    showPptSpeedHud(next + 'L');
+  };
   const adjustPptZoomByStep = (delta)=>{
     const cur = getPptZoomPercent(song, state.pptLinesPerSlide);
     const next = Math.max(40, Math.min(150, cur + delta));
@@ -8584,7 +8638,7 @@ function wirePptOverlayEvents(song){
     showPptSpeedHud(next + '%');
   };
   overlay.addEventListener('wheel', (e)=>{
-    // (2026-07-13) wheel: Fwd+wheel=zoom, Back+wheel=sections, Auto=speed, else slide step; prev: speed only
+    // (2026-07-13) swap thumb+wheel: Fwd=sections, Back=zoom; prev: Fwd=zoom, Back=sections
     const fwdDown = pptFwdBtnHeld || ((e.buttons & 16) === 16);
     const backDown = pptBackBtnHeld || ((e.buttons & 8) === 8);
     if(fwdDown && Math.abs(e.deltaY) > 2){
@@ -8592,9 +8646,9 @@ function wirePptOverlayEvents(song){
       e.stopPropagation();
       pptFwdBtnUsedZoom = true;
       const now = Date.now();
-      if(now - lastWheelZoomAt < 70) return;
+      if(now - lastWheelZoomAt < 180) return;
       lastWheelZoomAt = now;
-      adjustPptZoomByStep(e.deltaY < 0 ? 5 : -5);
+      jumpPptSectionByStep(e.deltaY > 0 ? 1 : -1);
       return;
     }
     if(backDown && Math.abs(e.deltaY) > 2){
@@ -8602,9 +8656,9 @@ function wirePptOverlayEvents(song){
       e.stopPropagation();
       pptBackBtnUsed = true;
       const now = Date.now();
-      if(now - lastWheelZoomAt < 180) return;
+      if(now - lastWheelZoomAt < 70) return;
       lastWheelZoomAt = now;
-      jumpPptSectionByStep(e.deltaY > 0 ? 1 : -1);
+      adjustPptZoomByStep(e.deltaY < 0 ? 5 : -5);
       return;
     }
     if(Math.abs(e.deltaY) >= Math.abs(e.deltaX) && Math.abs(e.deltaY) > 4){
@@ -8617,6 +8671,7 @@ function wirePptOverlayEvents(song){
       } else {
         if(now - lastWheelSpeedAt < 120) return;
         lastWheelSpeedAt = now;
+        if(state.pptBlanked) toggleBlank();
         if(e.deltaY > 0){ if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1); }
         else { if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1); }
       }
@@ -8670,9 +8725,9 @@ function wirePptOverlayEvents(song){
   stage.onclick = (e)=>{
     // (2026-07-13) block stage tap after thumb+click combo; prev: toggled controls/slide
     if(swipedRecently || Date.now() < pptSideComboSuppressUntil || pptBackBtnHeld || pptFwdBtnHeld) return;
-    if(state.pptBlanked && state.pptChromeHidden){
+    // (2026-07-13) wake Blank cleanly without flashing top/bottom controls; prev: toggled clean mode
+    if(state.pptBlanked){
       toggleBlank();
-      toggleCleanMode();
       return;
     }
     const rect = stage.getBoundingClientRect();
@@ -8745,7 +8800,9 @@ function wirePptOverlayEvents(song){
     else if(dir === 'sec_next') jumpPptSectionByStep(1);
     else if(dir === 'sec_prev') jumpPptSectionByStep(-1);
     else if(dir === 'slide_first'){ goToSlide(0); showPptSpeedHud('Slide 1'); if(state.pptAutoNext) schedulePptAutoNext(); }
+    else if(dir === 'slide_last'){ goToSlide(slides.length - 1); showPptSpeedHud('Last Slide'); if(state.pptAutoNext) schedulePptAutoNext(); }
     else if(dir === 'theme') cyclePptThemeShortcut();
+    else if(dir === 'lines') cyclePptLinesShortcut();
     else if(dir === 'prev' && prevSong) switchPptSong(prevSong, -1, 'prev');
     else if(dir === 'next' && nextSong) switchPptSong(nextSong, -1, 'next');
   };
@@ -8754,6 +8811,21 @@ function wirePptOverlayEvents(song){
     // (2026-07-13) detect thumb hold via flag or e.buttons & suppress click; prev: leaked click
     const fwdDown = pptFwdBtnHeld || ((e.buttons & 16) === 16);
     const backDown = pptBackBtnHeld || ((e.buttons & 8) === 8);
+    // (2026-07-13) Front+Right=last slide, Rear+Right=cycle 1L-4L; prev: Front only
+    if(e.button === 2 && (fwdDown || backDown)){
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      pptSideComboSuppressUntil = Date.now() + 480;
+      if(fwdDown){
+        pptFwdBtnUsedZoom = true;
+        goToSlide(slides.length - 1);
+        showPptSpeedHud('Last Slide');
+        if(state.pptAutoNext) schedulePptAutoNext();
+      } else if(backDown){
+        pptBackBtnUsed = true;
+        cyclePptLinesShortcut();
+      }
+      return;
+    }
     if(e.button === 0 && (fwdDown || backDown)){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
       pptSideComboSuppressUntil = Date.now() + 480;
@@ -8859,7 +8931,9 @@ function setActiveViewerFontSize(song, size){
 function openPptMouseGuideModal(){
   const existing = document.getElementById('ppt-mouse-guide-modal');
   if(existing) existing.remove();
+  // (2026-07-13) group mouse guide by Clicks & Navigation vs Scroll Wheel; prev: Standard vs Thumb
   const items = [
+    { section: 'Clicks & Navigation' },
     {
       hl: 'hl-left hl-corner', cue: 'corner', badge: '4 Corners',
       title: 'Corner Left Click', action: 'Next Slide',
@@ -8869,21 +8943,6 @@ function openPptMouseGuideModal(){
       hl: 'hl-right hl-corner', cue: 'corner', badge: '4 Corners',
       title: 'Corner Right Click', action: 'Previous Slide',
       desc: 'Rest cursor in any of the 4 screen corners and right click to go back.'
-    },
-    {
-      hl: 'hl-wheel-scroll', cue: 'scroll', badge: 'Scroll',
-      title: 'Scroll Wheel Up / Down', action: 'Step Slide  or  Auto Speed',
-      desc: 'Steps 1 slide per notch when Auto-Next is OFF, or adjusts speed (±0.5s) when ON.'
-    },
-    {
-      hl: 'hl-wheel', cue: 'ring', badge: 'Single Click',
-      title: 'Scroll Wheel Click', action: 'Toggle Auto-Next ON / OFF',
-      desc: 'Quickly press the scroll wheel once to start or stop Auto-Next slideshow.'
-    },
-    {
-      hl: 'hl-wheel-hold', cue: 'ring', badge: 'Hold 0.5s',
-      title: 'Scroll Wheel Hold', action: 'Blank / Blackout Screen',
-      desc: 'Press and hold the scroll wheel for half a second to hide or restore lyrics.'
     },
     {
       hl: 'hl-back', cue: '', badge: 'Tap',
@@ -8896,29 +8955,55 @@ function openPptMouseGuideModal(){
       desc: 'Switches to the next song in the folder (resumes slide if within 5 min).'
     },
     {
-      hl: 'hl-fwd hl-wheel-scroll', cue: 'scroll', badge: 'Hold + Scroll',
-      title: 'Front Thumb + Wheel', action: 'Zoom Lyrics In / Out (±5%)',
-      desc: 'Hold the front side button and roll the wheel to resize PPT lyrics live.'
-    },
-    {
-      hl: 'hl-back hl-wheel-scroll', cue: 'scroll', badge: 'Hold + Scroll',
-      title: 'Rear Thumb + Wheel', action: 'Jump Song Sections',
-      desc: 'Hold the rear side button and roll the wheel to jump between Verse, Chorus & Bridge.'
-    },
-    {
-      hl: 'hl-fwd hl-left', cue: '', badge: 'Hold + Click',
+      hl: 'hl-fwd hl-left', cue: '', badge: 'Hold + Left Click',
       title: 'Front Thumb + Left Click', action: 'Jump to Slide 1',
       desc: 'Hold the front side button and left click to restart the current song at Slide 1.'
     },
     {
-      hl: 'hl-back hl-left', cue: '', badge: 'Hold + Click',
+      hl: 'hl-fwd hl-right', cue: '', badge: 'Hold + Right Click',
+      title: 'Front Thumb + Right Click', action: 'Jump to Last Slide',
+      desc: 'Hold the front side button and right click to jump straight to the last slide.'
+    },
+    {
+      hl: 'hl-back hl-left', cue: '', badge: 'Hold + Left Click',
       title: 'Rear Thumb + Left Click', action: 'Cycle PPT Theme',
       desc: 'Hold the rear side button and left click to switch Dark, Navy, or Light theme.'
     },
     {
-      hl: 'hl-left', cue: 'drag', badge: 'Drag Down',
-      title: 'Left Click + Drag Down', action: 'Exit PPT Mode',
-      desc: 'Click anywhere on the slide and drag downward to close PPT presentation.'
+      hl: 'hl-back hl-right', cue: '', badge: 'Hold + Right Click',
+      title: 'Rear Thumb + Right Click', action: 'Cycle Lines (1L – 4L)',
+      desc: 'Hold the rear side button and right click to switch between 1, 2, 3, or 4 lines per slide.'
+    },
+    { section: 'Scroll Wheel' },
+    {
+      hl: 'hl-wheel-scroll', cue: 'scroll', badge: 'Scroll',
+      title: 'Scroll Wheel Up / Down', action: 'Step Slides  or  Auto Speed',
+      desc: 'Steps 1 slide per notch when Auto-Next is OFF, or adjusts speed (±0.5s) when ON.'
+    },
+    {
+      hl: 'hl-fwd hl-wheel-scroll', cue: 'scroll', badge: 'Hold + Scroll',
+      title: 'Front Thumb + Wheel', action: 'Jump Song Sections',
+      desc: 'Hold the front side button and roll the wheel to jump between Verse, Chorus & Bridge.'
+    },
+    {
+      hl: 'hl-wheel', cue: 'ring', badge: 'Single Click',
+      title: 'Scroll Wheel Click', action: 'Toggle Auto-Next ON / OFF',
+      desc: 'Quickly press the scroll wheel once to start or stop Auto-Next slideshow.'
+    },
+    {
+      hl: 'hl-wheel-hold', cue: 'ring', badge: 'Hold 0.5s',
+      title: 'Scroll Wheel Hold', action: 'Blank / Blackout Screen',
+      desc: 'Press and hold the scroll wheel for half a second to turn the screen pure black and hide controls.'
+    },
+    {
+      hl: 'hl-back hl-wheel-scroll', cue: 'scroll', badge: 'Hold + Scroll',
+      title: 'Rear Thumb + Wheel', action: 'Zoom Lyrics In / Out (±5%)',
+      desc: 'Hold the rear side button and roll the wheel to resize PPT lyrics live.'
+    },
+    {
+      hl: 'hl-left', cue: 'drag', badge: 'Hold & Swipe Down',
+      title: 'Left Click + Swipe Down', action: 'Exit PPT Mode',
+      desc: 'Hold left click anywhere on the slide and swipe downward to close PPT mode.'
     }
   ];
   // (2026-07-13) ergonomic 3D-shaded SVG mouse with conditional thumb buttons; prev: CSS boxes
@@ -9024,8 +9109,8 @@ function openPptMouseGuideModal(){
         <button class="icon-btn" id="btn-close-mouse-guide" aria-label="Close">${iconClose()}</button>
       </div>
       <div class="mouse-guide-grid">
-        ${items.map(it => `
-          <div class="mouse-guide-card">
+        ${items.map(it => it.section ? `<div class="mouse-guide-section-label">${it.section}</div>` : `
+          <div class="mouse-guide-card${it.wide ? ' is-wide' : ''}">
             <div class="mouse-3d-stage ${it.hl}">
               ${renderMouseSvg(it.hl)}
               ${renderCue(it.cue)}

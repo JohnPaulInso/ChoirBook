@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v210 for ergonomic 3D SVG mouse diagrams; prev: v209
-const CACHE_NAME = 'songbook-shell-v210';
+// (2026-07-13) bump cache to v229 for Auto-Wake Blank on PPT navigate; prev: v228
+const CACHE_NAME = 'songbook-shell-v229';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
