@@ -1393,6 +1393,15 @@ async function syncNowFromCloud(force){
     if(Array.isArray(updatedDocs)){
       const changed = applyCloudDeltaDocs(updatedDocs);
       setLastSyncAt(Date.now());
+    try{
+      const sp = new URLSearchParams(location.search);
+      const sharedLineup = sp.get('lineup');
+      if(sharedLineup && !window._cbpLineupImported){
+        window._cbpLineupImported = true;
+        history.replaceState(null, '', location.pathname);
+        setTimeout(()=>{ importMassLineupCode(sharedLineup).catch(()=>{}); }, 250);
+      }
+    }catch(e){}
       if(changed && !state.modal && state.view !== 'editor') render();
     }
     // (2026-07-13) re-attach subscribeRealtimeSync on reconnect; prev: wrong fn name
@@ -1547,6 +1556,21 @@ const Store = {
     const raw = JSON.stringify(zooms || {});
     try{ await LocalAdapter.set('meta:pptZooms', raw); }catch(e){}
     await adapter.set('meta:pptZooms', raw);
+  },
+  // (2026-07-13) persist & sync custom PPT Parish & Choir logos in cloud DB; prev: hardcoded
+  async getPptLogos(){
+    const r = await adapter.get('meta:pptLogos');
+    if(!r){
+      const loc = await LocalAdapter.get('meta:pptLogos');
+      if(!loc) return null;
+      try{ return JSON.parse(loc.value) || null; }catch(e){ return null; }
+    }
+    try{ return JSON.parse(r.value) || null; }catch(e){ return null; }
+  },
+  async savePptLogos(logosObj){
+    const raw = JSON.stringify(logosObj || {});
+    try{ await LocalAdapter.set('meta:pptLogos', raw); }catch(e){}
+    await adapter.set('meta:pptLogos', raw);
   },
   // (2026-07-13) persist and fetch account artists & composers; prev: none
   async getArtists(){
@@ -2689,6 +2713,11 @@ async function loadAll(){
       cCues = parseDoc('meta:customCues', {});
       remoteArtists = parseDoc('meta:artists', []);
       remotePptZooms = parseDoc('meta:pptZooms', {});
+      const remotePptLogos = parseDoc('meta:pptLogos', null);
+      if(remotePptLogos && typeof remotePptLogos === 'object'){
+        state.pptLogos = normalizePptLogosState(remotePptLogos);
+        LocalAdapter.set('meta:pptLogos', JSON.stringify(state.pptLogos));
+      }
       const pc = parseDoc('meta:personalCategories', null);
       if(Array.isArray(pc) && pc.length > 0) state.personalCategories = pc;
       const pa = parseDoc('meta:personalArtists', null);
@@ -3359,7 +3388,8 @@ function renderAuthView(){
       if(errBox) errBox.style.display = 'none';
       const origText = googleBtn.innerHTML;
       googleBtn.disabled = true;
-      googleBtn.style.opacity = '0.7';
+      googleBtn.style.opacity = '0.75';
+      googleBtn.innerHTML = '<span class="auth-btn-spinner"></span><span>Signing in...</span>';
 
       const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -3488,8 +3518,10 @@ function renderAuthView(){
   }
 
   if(emailForm){
+    const signInBtn = document.getElementById('btn-email-signin');
     emailForm.onsubmit = async (ev)=>{
       ev.preventDefault();
+      if(signInBtn && signInBtn.disabled) return;
       if(errBox) errBox.style.display = 'none';
       const email = (emailInp ? emailInp.value : '').trim().toLowerCase();
       const password = (passInp ? passInp.value : '').trim();
@@ -3497,6 +3529,14 @@ function renderAuthView(){
         showAuthError('Please enter both email and password.');
         return;
       }
+      // (2026-07-13) disable Sign In button with spinner preloader while authenticating; prev: stayed enabled
+      const origSignInHtml = signInBtn ? signInBtn.innerHTML : 'Sign In';
+      if(signInBtn){
+        signInBtn.disabled = true;
+        signInBtn.style.opacity = '0.75';
+        signInBtn.innerHTML = '<span class="auth-btn-spinner" style="margin-right:7px;"></span>Signing in...';
+      }
+      try{
       // (2026-07-13) auth allseasonschoir against Firebase so Firestore rules allow reading master songs; prev: unauthenticated
       if(email === 'allseasonschoir' && password.toLowerCase() === 'allseasonschoir'){
         try{ localStorage.setItem('cbp_ppt_only_mode', '1'); }catch(e){}
@@ -3562,6 +3602,13 @@ function renderAuthView(){
           msg = e.message;
         }
         showAuthError(msg);
+      }
+      } finally {
+        if(signInBtn){
+          signInBtn.disabled = false;
+          signInBtn.style.opacity = '1';
+          signInBtn.innerHTML = origSignInHtml;
+        }
       }
     };
   }
@@ -3942,6 +3989,7 @@ function parseGSMA(text, overrideFolder){
       if(typeof cbpMeta.pptLinesPerSlide === 'number') parsedSong.pptLinesPerSlide = cbpMeta.pptLinesPerSlide;
       if(cbpMeta.pptLinesByDevice && typeof cbpMeta.pptLinesByDevice === 'object') parsedSong.pptLinesByDevice = cbpMeta.pptLinesByDevice;
       if(typeof cbpMeta.pptSlideIndex === 'number') parsedSong.pptSlideIndex = cbpMeta.pptSlideIndex;
+      if(typeof cbpMeta.referenceUrl === 'string') parsedSong.referenceUrl = cbpMeta.referenceUrl;
       if(typeof cbpMeta.psalmLyrics === 'string') parsedSong.psalmLyrics = cbpMeta.psalmLyrics;
       if(Array.isArray(cbpMeta.psalmSlots)) parsedSong.psalmSlots = cbpMeta.psalmSlots;
       // (2026-07-13) restore preferFlats, excludedFolders, psalmMiniFontSizes & timestamps; prev: omitted
@@ -4011,6 +4059,7 @@ function generateGSMA(songs, defaultAuthor, options){
     if(s.pptLinesPerSlide) metaPayload.pptLinesPerSlide = s.pptLinesPerSlide;
     if(s.pptLinesByDevice && typeof s.pptLinesByDevice === 'object') metaPayload.pptLinesByDevice = s.pptLinesByDevice;
     if(typeof s.pptSlideIndex === 'number') metaPayload.pptSlideIndex = s.pptSlideIndex;
+    if(s.referenceUrl) metaPayload.referenceUrl = s.referenceUrl;
     if(s.psalmLyrics) metaPayload.psalmLyrics = s.psalmLyrics;
     if(Array.isArray(s.psalmSlots)) metaPayload.psalmSlots = s.psalmSlots;
     // (2026-07-13) include preferFlats, excludedFolders, psalmMiniFontSizes & timestamps; prev: omitted
@@ -5623,6 +5672,12 @@ function renderListView(animateChipScroll){
     };
     // (2026-07-13) close profile dropdown on document outside clicks; prev: none
     document.addEventListener('click', (e)=>{
+  const ytBtn = e.target && e.target.closest ? e.target.closest('[data-open-yt-modal]') : null;
+  if(ytBtn){
+    e.preventDefault(); e.stopPropagation();
+    openYouTubePracticeModal(ytBtn.getAttribute('data-open-yt-modal'), ytBtn.getAttribute('data-yt-title'));
+    return;
+  }
       if(state.profileMenuOpen && !e.target.closest('#btn-profile-menu, #profile-dropdown')){
         state.profileMenuOpen = false;
         renderListView();
@@ -6895,6 +6950,56 @@ function renderIntroMelodySection(introMelody, isCollapsed, songId){
 }
 
 // (2026-07-13) reusable full-fidelity song sheet renderer for carousel slides; prev: custom peek panel
+// (2026-07-13) YouTube practice link + auto lyrics-video fallback helpers; prev: plain link only
+function getSongLyricsSearchUrl(song){
+  const title = cleanSongTitleForDisplay((song && song.title) || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const artist = String(getEffectiveSongArtist(song) || (song && song.artist) || '').trim();
+  const q = [title, (artist && artist.toLowerCase() !== 'unknown' && !/misal/i.test(artist)) ? artist : '', 'lyrics video'].filter(Boolean).join(' ');
+  return 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q);
+}
+function extractYouTubeVideoId(url){
+  if(!url) return null;
+  const m = String(url).match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+function renderSongPracticePillsHtml(song){
+  if(!song) return '';
+  const searchUrl = getSongLyricsSearchUrl(song);
+  if(song.referenceUrl){
+    const ytId = extractYouTubeVideoId(song.referenceUrl);
+    const refBtn = ytId
+      ? `<button type="button" class="yt-practice-pill" data-open-yt-modal="${escapeHtml(song.referenceUrl)}" data-yt-title="${escapeHtml(cleanSongTitleForDisplay(song.title))}">&#9654; Practice Video</button>`
+      : `<a class="yt-practice-pill" href="${escapeHtml(song.referenceUrl)}" target="_blank" rel="noopener">&#9654; Reference</a>`;
+    return `<span>${refBtn}</span><span><a class="yt-practice-pill is-lyrics-search" href="${escapeHtml(searchUrl)}" target="_blank" rel="noopener">&#9835; Lyrics Video</a></span>`;
+  }
+  return `<span><a class="yt-practice-pill is-lyrics-search" href="${escapeHtml(searchUrl)}" target="_blank" rel="noopener">&#9654; Lyrics Video</a></span>`;
+}
+function openYouTubePracticeModal(url, title){
+  const existing = document.getElementById('yt-practice-modal');
+  if(existing) existing.remove();
+  const vid = extractYouTubeVideoId(url);
+  if(!vid){ window.open(url, '_blank', 'noopener'); return; }
+  const modal = document.createElement('div');
+  modal.id = 'yt-practice-modal';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,8,16,0.82);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div style="width:min(94vw,680px);background:var(--bg-elev);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.65);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);gap:10px;">
+        <div style="font-weight:800;font-size:14px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">&#9654; ${escapeHtml(title || 'Practice Video')}</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          <a href="${escapeHtml(url)}" target="_blank" rel="noopener" style="font-size:12px;font-weight:700;color:var(--accent);text-decoration:none;">Open YouTube &nearr;</a>
+          <button type="button" class="icon-btn" id="btn-close-yt-modal" style="width:30px;height:30px;">${iconClose()}</button>
+        </div>
+      </div>
+      <div style="position:relative;padding-top:56.25%;background:#000;">
+        <iframe src="https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&rel=0" style="position:absolute;inset:0;width:100%;height:100%;border:0;" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e)=>{ if(e.target === modal) modal.remove(); });
+  const cBtn = modal.querySelector('#btn-close-yt-modal');
+  if(cBtn) cBtn.onclick = ()=> modal.remove();
+}
 function renderSongSheetContent(s, isPeek){
   if(!s) return '';
   const offset = s.transposeOffset||0;
@@ -7060,7 +7165,7 @@ function renderSongSheetContent(s, isPeek){
         <span>Time <b>${escapeHtml(s.timeSig||'4/4')}</b></span>
         <span>Style <b>${escapeHtml(s.style||'—')}</b></span>
         <span>Instr. <b>${escapeHtml(s.instrument||'—')}</b></span>
-        ${s.referenceUrl ? `<span><a href="${escapeHtml(s.referenceUrl)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:700;">&#9654; Reference</a></span>` : ''}
+        ${renderSongPracticePillsHtml(s)}
       </div>
     `}
     ${renderIntroMelodySection(s.introMelody, s.introMelodyCollapsed, s.id)}
@@ -7533,6 +7638,151 @@ function getFreshPptSlideIndex(song){
   return 0;
 }
 
+// (2026-07-13) multi-parish & multi-choir PPT logo presets with cloud sync; prev: single hardcoded pair
+const DEFAULT_PPT_PARISH = {
+  id: 'default_shrine',
+  name: 'Archdiocesan Shrine of San Vicente Ferrer',
+  line1: 'Archdiocesan Shrine of',
+  line2: 'San Vicente Ferrer',
+  subtitle: 'Bungtod, Bogo City, Cebu, Philippines, 6010',
+  logoData: 'data:image/webp;base64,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',
+  isDefault: true
+};
+const DEFAULT_PPT_CHOIR = {
+  id: 'default_choir',
+  name: "All Seasons' Choir",
+  logoData: 'data:image/webp;base64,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',
+  isDefault: true
+};
+function normalizePptLogosState(raw){
+  const obj = (raw && typeof raw === 'object') ? raw : {};
+  const customParishes = Array.isArray(obj.parishes) ? obj.parishes.filter(p => p && p.id && p.id !== 'default_shrine') : [];
+  const customChoirs = Array.isArray(obj.choirs) ? obj.choirs.filter(c => c && c.id && c.id !== 'default_choir') : [];
+  const parishes = [DEFAULT_PPT_PARISH, ...customParishes];
+  const choirs = [DEFAULT_PPT_CHOIR, ...customChoirs];
+  const activeParishId = parishes.some(p => p.id === obj.activeParishId) ? obj.activeParishId : 'default_shrine';
+  const activeChoirId = choirs.some(c => c.id === obj.activeChoirId) ? obj.activeChoirId : 'default_choir';
+  return { activeParishId, activeChoirId, parishes, choirs };
+}
+function getPptLogosState(){
+  if(!state.pptLogos){
+    let cached = null;
+    try{ const r = localStorage.getItem('meta:pptLogos'); if(r) cached = JSON.parse(r); }catch(e){}
+    state.pptLogos = normalizePptLogosState(cached);
+  }
+  return state.pptLogos;
+}
+function getActivePptParish(){
+  const st = getPptLogosState();
+  return st.parishes.find(p => p.id === st.activeParishId) || DEFAULT_PPT_PARISH;
+}
+function getActivePptChoir(){
+  const st = getPptLogosState();
+  return st.choirs.find(c => c.id === st.activeChoirId) || DEFAULT_PPT_CHOIR;
+}
+function compressLogoFileToDataUrl(file, maxDim = 200){
+  return new Promise((resolve, reject)=>{
+    const reader = new FileReader();
+    reader.onerror = ()=> reject(new Error('Could not read file'));
+    reader.onload = ()=>{
+      const img = new Image();
+      img.onerror = ()=> reject(new Error('Invalid image file'));
+      img.onload = ()=>{
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const h = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        let out = cv.toDataURL('image/webp', 0.86);
+        if(!out || !out.startsWith('data:image/webp')) out = cv.toDataURL('image/png');
+        resolve(out);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function openUploadPptLogoModal(kind){
+  const isParish = kind === 'parish';
+  const old = document.getElementById('ppt-logo-upload-modal');
+  if(old) old.remove();
+  let compressedData = '';
+  const modal = document.createElement('div');
+  modal.id = 'ppt-logo-upload-modal';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,8,16,0.82);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div style="width:min(94vw,440px);background:var(--bg-elev);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 22px 60px rgba(0,0,0,0.65);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <div style="font-weight:800;font-size:15px;color:var(--text);">${isParish ? 'Add Parish / Church Logo (Top-Left)' : 'Add Choir Logo (Top-Right Bookmark)'}</div>
+        <button type="button" class="icon-btn" id="btn-close-logo-up" style="width:30px;height:30px;">${iconClose()}</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+        <div id="logo-up-preview" style="width:62px;height:62px;border-radius:12px;background:var(--bg-elev2);border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;font-size:11px;color:var(--text-dim);">Preview</div>
+        <div style="flex:1;">
+          <input type="file" id="logo-up-file" accept="image/png,image/webp,image/jpeg,image/svg+xml" style="width:100%;font-size:12px;color:var(--text);" />
+          <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Transparent PNG or WebP recommended. Auto-compressed for fast offline &amp; cloud sync.</div>
+        </div>
+      </div>
+      ${isParish ? `
+        <div class="field" style="margin-bottom:9px;">
+          <label>Parish Title (Line 1)</label>
+          <input id="logo-up-l1" placeholder="e.g. Archdiocesan Shrine of" />
+        </div>
+        <div class="field" style="margin-bottom:9px;">
+          <label>Parish Name (Line 2, optional)</label>
+          <input id="logo-up-l2" placeholder="e.g. San Vicente Ferrer" />
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label>Address / Subtitle (optional)</label>
+          <input id="logo-up-sub" placeholder="e.g. Bungtod, Bogo City, Cebu" />
+        </div>
+      ` : `
+        <div class="field" style="margin-bottom:14px;">
+          <label>Choir / Group Name</label>
+          <input id="logo-up-name" placeholder="e.g. All Seasons' Choir" />
+        </div>
+      `}
+      <button type="button" class="btn btn-primary" id="btn-save-uploaded-logo" style="width:100%;">Save &amp; Sync to Cloud</button>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e)=>{ if(e.target === modal) modal.remove(); });
+  modal.querySelector('#btn-close-logo-up').onclick = ()=> modal.remove();
+  const fileIn = modal.querySelector('#logo-up-file');
+  const prevBox = modal.querySelector('#logo-up-preview');
+  fileIn.onchange = async ()=>{
+    const f = fileIn.files && fileIn.files[0];
+    if(!f) return;
+    try{
+      compressedData = await compressLogoFileToDataUrl(f, isParish ? 192 : 220);
+      prevBox.innerHTML = `<img src="${compressedData}" style="width:100%;height:100%;object-fit:contain;padding:4px;" />`;
+    }catch(err){ showToast('Could not process image'); }
+  };
+  modal.querySelector('#btn-save-uploaded-logo').onclick = async ()=>{
+    if(!compressedData){ showToast('Please choose a logo image first'); return; }
+    const st = getPptLogosState();
+    const newId = (isParish ? 'parish_' : 'choir_') + Date.now();
+    if(isParish){
+      const l1 = (modal.querySelector('#logo-up-l1').value || '').trim();
+      const l2 = (modal.querySelector('#logo-up-l2').value || '').trim();
+      const sub = (modal.querySelector('#logo-up-sub').value || '').trim();
+      if(!l1 && !l2){ showToast('Please enter a Parish name'); return; }
+      st.parishes.push({ id: newId, name: [l1, l2].filter(Boolean).join(' '), line1: l1, line2: l2, subtitle: sub, logoData: compressedData });
+      st.activeParishId = newId;
+    } else {
+      const nm = (modal.querySelector('#logo-up-name').value || '').trim() || 'Custom Choir';
+      st.choirs.push({ id: newId, name: nm, logoData: compressedData });
+      st.activeChoirId = newId;
+    }
+    state.pptLogos = normalizePptLogosState(st);
+    await Store.savePptLogos(state.pptLogos).catch(()=>{});
+    modal.remove();
+    showToast((isParish ? 'Parish' : 'Choir') + ' logo saved to cloud');
+    renderSettingsView();
+  };
+}
 function renderPptOverlayHtml(song){
   // (2026-07-13) clear any prior toasts or modals when entering PPT mode; prev: stayed visible
   state.modal = null;
@@ -7540,6 +7790,12 @@ function renderPptOverlayHtml(song){
   if(_activeToastEl){ _activeToastEl.remove(); _activeToastEl = null; }
   document.querySelectorAll('.toast, .modal-backdrop, .modal-bg, #ppt-mouse-guide-modal').forEach(el => el.remove());
   if(state.viewerDisplayMode !== 'ppt' || !song) return '';
+  // (2026-07-13) collect saved Psalm slots for PPT switcher (works for allseasonschoir too); prev: viewer only
+  const pptPsalmSlots = isPsalmSong(song) ? getPsalmSlots(song) : [];
+  const pptSavedPsalms = pptPsalmSlots.map((txt, idx) => ({ idx, text: String(txt || '').trim() })).filter(x => x.text.length > 0);
+  if(pptSavedPsalms.length > 0 && !pptSavedPsalms.some(x => x.idx === state.psalmActiveSlot)){
+    state.psalmActiveSlot = pptSavedPsalms[0].idx;
+  }
   const linesCount = Math.max(1, Math.min(4, parseInt(state.pptLinesPerSlide || 2, 10) || 2));
   const zoomPct = getPptZoomPercent(song, linesCount);
   const slides = buildPptSlides(song, linesCount);
@@ -7564,10 +7820,79 @@ function renderPptOverlayHtml(song){
   // (2026-07-13) default PPT mode to clean no-buttons view; prev: controls visible
   if(typeof state.pptChromeHidden !== 'boolean') state.pptChromeHidden = true;
   const cleanCls = state.pptChromeHidden ? 'is-clean-mode' : '';
+  // (2026-07-13) toggleable church PPT branding header + folder-colored bookmark; prev: plain slides
+  const brandStorageKey = isPptOnlyUser() ? 'asc_ppt_branding' : 'ui:pptBranding';
+  if(typeof state.pptBranding !== 'boolean'){
+    try{ state.pptBranding = localStorage.getItem(brandStorageKey) !== '0'; }catch(e){ state.pptBranding = true; }
+  }
+  // (2026-07-13) read active folder from state.filterCat so all songs in folder share its color; prev: state.category
+  const activeSlObj = state.cameFromSetlistId ? (state.setlists || []).find(x => x.id === state.cameFromSetlistId) : null;
+  const brandFolderName = (state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites')
+    ? state.filterCat
+    : ((song.categories && song.categories[0]) || '');
+  const brandColorKey = (activeSlObj && activeSlObj.color)
+    || (state.folderColors && state.folderColors[brandFolderName])
+    || '';
+  const brandThemeObj = (activeSlObj && activeSlObj.color && FOLDER_THEMES[activeSlObj.color])
+    ? FOLDER_THEMES[activeSlObj.color]
+    : getFolderTheme(brandFolderName);
+  const PPT_DEEP_PALETTE = {
+    blue:    { deep: '#0a2b8f', accent: '#2563eb' },
+    indigo:  { deep: '#1e1b84', accent: '#4f46e5' },
+    purple:  { deep: '#4c1285', accent: '#9333ea' },
+    violet:  { deep: '#4c1285', accent: '#9333ea' },
+    red:     { deep: '#8a0f1f', accent: '#dc2626' },
+    crimson: { deep: '#8a0f1f', accent: '#dc2626' },
+    rose:    { deep: '#92144d', accent: '#e11d48' },
+    pink:    { deep: '#92144d', accent: '#db2777' },
+    green:   { deep: '#0a5c30', accent: '#16a34a' },
+    emerald: { deep: '#0a5c30', accent: '#10b981' },
+    teal:    { deep: '#085668', accent: '#0d9488' },
+    cyan:    { deep: '#085668', accent: '#0891b2' },
+    amber:   { deep: '#8c4a04', accent: '#d97706' },
+    gold:    { deep: '#8c4a04', accent: '#d97706' },
+    orange:  { deep: '#923407', accent: '#ea580c' }
+  };
+  const fallbackAccent = (brandThemeObj && (brandThemeObj.swatch || brandThemeObj.accent)) || '#2563eb';
+  const matchedDeep = PPT_DEEP_PALETTE[String(brandColorKey || '').toLowerCase()]
+    || Object.entries(FOLDER_THEMES).reduce((acc, [k, v]) => (!acc && v === brandThemeObj && PPT_DEEP_PALETTE[k]) ? PPT_DEEP_PALETTE[k] : acc, null)
+    || { deep: '#0a2b8f', accent: fallbackAccent };
+  // (2026-07-13) only use selectedViewerMassPart if current song belongs to it; prev: stale part on switch
+  const songParts = Array.isArray(song.massParts) ? song.massParts : [];
+  const validSelectedPart = (state.selectedViewerMassPart && songParts.includes(state.selectedViewerMassPart))
+    ? state.selectedViewerMassPart
+    : (songParts[0] || '');
+  const brandMassPart = (!isPersonalSong(song) ? validSelectedPart : '').toUpperCase();
+  const brandCls = state.pptBranding ? 'has-ppt-branding' : '';
   return `
     <!-- Full-screen PPT lyric overlay -->
-    <div class="ppt-presentation-overlay ${blankCls} ${cleanCls} ${slide && slide.isEndBlankSlide ? 'is-end-blank-slide' : ''}" id="ppt-presentation-overlay" data-ppt-theme="${theme}" data-ppt-lines="${linesCount}">
+    <div class="ppt-presentation-overlay ${blankCls} ${cleanCls} ${brandCls} ${slide && slide.isEndBlankSlide ? 'is-end-blank-slide' : ''}" id="ppt-presentation-overlay" data-ppt-theme="${theme}" data-ppt-lines="${linesCount}" style="--ppt-brand-deep:${matchedDeep.deep};--ppt-brand-accent:${matchedDeep.accent};">
       <div class="ppt-inner-container" id="ppt-inner-container">
+        <!-- (2026-07-13) place brand layer inside inner container so swipe-down moves everything together; prev: sibling -->
+        <div class="ppt-brand-layer" aria-hidden="true">
+          <div class="ppt-brand-glow"></div>
+          ${(function(){
+            const p = getActivePptParish();
+            const c = getActivePptChoir();
+            return `
+            <div class="ppt-brand-header">
+              <div class="ppt-brand-left">
+                <img class="ppt-brand-shrine-img" src="${escapeHtml(p.logoData)}" alt="" />
+                <div class="ppt-brand-shrine-text">
+                  ${(p.line1 || p.line2 || p.name) ? `<span class="ppt-brand-shrine-title">${escapeHtml([p.line1, p.line2].filter(Boolean).join(' ') || p.name)}</span>` : ''}
+                  ${p.subtitle ? `<span class="ppt-brand-shrine-sub">${escapeHtml(p.subtitle)}</span>` : ''}
+                </div>
+              </div>
+              <div class="ppt-brand-right">
+                ${brandMassPart ? `<div class="ppt-brand-part-wrap"><span class="ppt-brand-part-bar"></span><span class="ppt-brand-part-label">${escapeHtml(brandMassPart)}</span></div>` : ''}
+                <div class="ppt-brand-bookmark">
+                  <img class="ppt-brand-bookmark-img" src="${escapeHtml(c.logoData)}" alt="" />
+                </div>
+              </div>
+            </div>
+            `;
+          })()}
+        </div>
         <!-- PPT top controls bar -->
       <div class="ppt-topbar">
         <!-- Top-left song switcher -->
@@ -7580,6 +7905,11 @@ function renderPptOverlayHtml(song){
           <button type="button" class="ppt-song-nav-btn" id="ppt-next-song" ${nextSong ? '' : 'disabled'} title="${nextSong ? 'Next: ' + escapeHtml(cleanSongTitleForDisplay(nextSong.title)) : 'No next song'}">${iconChevronRight()}</button>
         </div>
         <div class="ppt-top-controls">
+          <!-- (2026-07-13) saved Psalm slot switcher pills inside PPT topbar; prev: missing in PPT -->
+          ${pptSavedPsalms.length > 1 ? `
+          <div class="ppt-lines-picker" id="ppt-psalm-picker" title="Switch saved Psalm">
+            ${pptSavedPsalms.map(p => `<button type="button" class="ppt-lines-btn ${state.psalmActiveSlot===p.idx?'is-active':''}" data-ppt-psalm-slot="${p.idx}">P${p.idx + 1}</button>`).join('')}
+          </div>` : ''}
           <!-- Fine-grain PPT zoom controls -->
           <div class="ppt-zoom-picker" id="ppt-zoom-picker" title="Scale text zoom">
             <button type="button" class="ppt-zoom-btn" id="ppt-zoom-down" title="Zoom out (-5%)">&minus;</button>
@@ -7605,6 +7935,10 @@ function renderPptOverlayHtml(song){
           <button type="button" class="ppt-ctrl-btn ${state.pptBlanked ? 'is-active' : ''}" id="ppt-blank-btn" title="Blank / Blackout screen (B)">
             ${pptBlankIcon()}
             <span class="ppt-btn-label">Blank</span>
+          </button>
+          <!-- (2026-07-13) replace PPT Video button with Logo toggle button; prev: Video button -->
+          <button type="button" class="ppt-ctrl-btn ${state.pptBranding ? 'is-active' : ''}" id="ppt-brand-toggle" title="Toggle Church Logos & Bookmark (Rear Thumb + Wheel Click)">
+            <span class="ppt-btn-label">Logo</span>
           </button>
           <button type="button" class="ppt-ctrl-btn" id="ppt-theme-toggle" title="Switch to ${getPptThemeLabel(nextTheme)} Theme">
             ${pptThemeIcon(nextTheme)}
@@ -8028,6 +8362,7 @@ function wirePptOverlayEvents(song){
     state.pptPendingSlideTarget = (typeof targetSlide === 'number' && targetSlide >= 0) ? targetSlide : -1;
     state.pptSlideIndex = state.pptPendingSlideTarget >= 0 ? state.pptPendingSlideTarget : getFreshPptSlideIndex(targetSong);
     state.currentId = targetSong.id;
+    state.selectedViewerMassPart = null;
     state.cueKeyIdx = null;
     renderViewer();
   };
@@ -8093,8 +8428,85 @@ function wirePptOverlayEvents(song){
     });
   }
 
+  // (2026-07-13) switch between saved Psalm slots in PPT via pills or swipe; prev: viewer only
+  const getSavedPptPsalmIndices = ()=>{
+    if(!isPsalmSong(song)) return [];
+    return getPsalmSlots(song).map((txt, idx) => ({ idx, text: String(txt || '').trim() })).filter(x => x.text.length > 0).map(x => x.idx);
+  };
+  const switchPptPsalmSlot = (targetSlotIdx)=>{
+    const saved = getSavedPptPsalmIndices();
+    if(!saved.includes(targetSlotIdx) || targetSlotIdx === state.psalmActiveSlot) return false;
+    state.psalmActiveSlot = targetSlotIdx;
+    state.psalmMiniSlideIndex = 0;
+    state.pptSlideIndex = 0;
+    slides = buildPptSlides(song, state.pptLinesPerSlide);
+    const pPicker = document.getElementById('ppt-psalm-picker');
+    if(pPicker){
+      pPicker.querySelectorAll('[data-ppt-psalm-slot]').forEach(b => {
+        b.classList.toggle('is-active', parseInt(b.dataset.pptPsalmSlot, 10) === targetSlotIdx);
+      });
+    }
+    if(state.pptBlanked) toggleBlank();
+    syncSlideView(false);
+    showPptSpeedHud('Psalm ' + (targetSlotIdx + 1));
+    return true;
+  };
+  const stepPptPsalmSlot = (dir)=>{
+    const saved = getSavedPptPsalmIndices();
+    if(saved.length < 2) return false;
+    const pos = saved.indexOf(state.psalmActiveSlot);
+    const nextPos = pos + dir;
+    if(nextPos < 0 || nextPos >= saved.length) return false;
+    return switchPptPsalmSlot(saved[nextPos]);
+  };
+  // (2026-07-13) unified slide step that walks across all saved Psalms (P1..P5) on tap/click/wheel; prev: slide only
+  const pptStepSlide = (dir, allowEndNextSong = true)=>{
+    if(dir > 0){
+      const saved = getSavedPptPsalmIndices();
+      const hasNextPsalm = saved.length > 1 && saved.indexOf(state.psalmActiveSlot) < saved.length - 1;
+      const nextIsEndBlank = !!(slides[state.pptSlideIndex + 1] && slides[state.pptSlideIndex + 1].isEndBlankSlide);
+      if(hasNextPsalm && (nextIsEndBlank || state.pptSlideIndex >= slides.length - 1)){
+        stepPptPsalmSlot(1);
+        return;
+      }
+      if(allowEndNextSong && slides[state.pptSlideIndex] && slides[state.pptSlideIndex].isEndBlankSlide && nextSong){
+        switchPptSong(nextSong, -1, 'next');
+        return;
+      }
+      if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1);
+    } else if(dir < 0){
+      if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
+      else stepPptPsalmSlot(-1);
+    }
+  };
+  const pptPsalmPicker = document.getElementById('ppt-psalm-picker');
+  if(pptPsalmPicker){
+    pptPsalmPicker.querySelectorAll('[data-ppt-psalm-slot]').forEach(btn => {
+      btn.onclick = (e)=>{
+        e.stopPropagation();
+        btn.blur();
+        const slotIdx = parseInt(btn.dataset.pptPsalmSlot, 10);
+        if(!isNaN(slotIdx)) switchPptPsalmSlot(slotIdx);
+      };
+    });
+  }
   const blankBtn = document.getElementById('ppt-blank-btn');
   if(blankBtn) blankBtn.onclick = (e)=>{ e.stopPropagation(); blankBtn.blur(); toggleBlank(); };
+  // (2026-07-13) sync Logo topbar button & Rear thumb + Middle click toggle; prev: Video button
+  const togglePptBrandingShortcut = ()=>{
+    state.pptBranding = !state.pptBranding;
+    const k = isPptOnlyUser() ? 'asc_ppt_branding' : 'ui:pptBranding';
+    try{ localStorage.setItem(k, state.pptBranding ? '1' : '0'); }catch(err){}
+    overlay.classList.toggle('has-ppt-branding', state.pptBranding);
+    const bBtn = document.getElementById('ppt-brand-toggle');
+    if(bBtn) bBtn.classList.toggle('is-active', state.pptBranding);
+    fitPptSlideText();
+  };
+  const brandToggleBtn = document.getElementById('ppt-brand-toggle');
+  if(brandToggleBtn) brandToggleBtn.onclick = (e)=>{
+    e.stopPropagation(); brandToggleBtn.blur();
+    togglePptBrandingShortcut();
+  };
   // (2026-07-13) wire force rotate button; prev: fullscreen button
   const rotBtn = document.getElementById('ppt-rotate-btn');
   if(rotBtn) rotBtn.onclick = (e)=>{ e.stopPropagation(); rotBtn.blur(); togglePptForceRotate(); };
@@ -8337,10 +8749,17 @@ function wirePptOverlayEvents(song){
     setTimeout(()=>{ swipedRecently = false; }, 320);
   };
 
+  // (2026-07-13) touch-only 550ms long-press toggles Blank ON/OFF (not mouse); prev: none
+  let touchBlankHoldTimer = null;
+  let touchBlankHoldFired = false;
+  const cancelTouchBlankHold = ()=>{
+    if(touchBlankHoldTimer){ clearTimeout(touchBlankHoldTimer); touchBlankHoldTimer = null; }
+  };
   // (2026-07-13) ignore floating chat-head pill in PPT swipe touchstart; prev: button only
   overlay.addEventListener('touchstart', (e)=>{
     if(e.target && e.target.closest('button, .ppt-float-nav')) return;
     if(e.touches && e.touches.length === 2){
+      cancelTouchBlankHold();
       e.stopPropagation();
       isSwiping = false;
       isPinching = true;
@@ -8357,6 +8776,15 @@ function wirePptOverlayEvents(song){
     deltaX = 0;
     isSwiping = true;
     isVerticalDismiss = false;
+    touchBlankHoldFired = false;
+    cancelTouchBlankHold();
+    touchBlankHoldTimer = setTimeout(()=>{
+      touchBlankHoldTimer = null;
+      touchBlankHoldFired = true;
+      isSwiping = false;
+      markSwiped();
+      togglePptMouseBlank();
+    }, 550);
     if(pptInnerEl){
       pptInnerEl.style.transition = 'none';
     }
@@ -8409,6 +8837,7 @@ function wirePptOverlayEvents(song){
     // (2026-07-13) remap swipe axes when visually rotated 90deg; prev: raw axes
     const rawDx = e.touches[0].clientX - startX;
     const rawDy = e.touches[0].clientY - startY;
+    if(Math.hypot(rawDx, rawDy) > 12) cancelTouchBlankHold();
     const dx = state.pptVisuallyRotated ? rawDy : rawDx;
     const dy = state.pptVisuallyRotated ? -rawDx : rawDy;
     if(!isVerticalDismiss && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6){
@@ -8456,6 +8885,8 @@ function wirePptOverlayEvents(song){
   }, { passive: false });
 
   overlay.addEventListener('touchcancel', ()=>{
+    cancelTouchBlankHold();
+    touchBlankHoldFired = false;
     isSwiping = false;
     if(isVerticalDismiss){
       isVerticalDismiss = false;
@@ -8464,6 +8895,12 @@ function wirePptOverlayEvents(song){
   }, { passive: true });
 
   overlay.addEventListener('touchend', (e)=>{
+    cancelTouchBlankHold();
+    if(touchBlankHoldFired){
+      touchBlankHoldFired = false;
+      markSwiped();
+      return;
+    }
     if(isDismissExiting) return;
     if(isPinching){
       e.stopPropagation();
@@ -8519,10 +8956,13 @@ function wirePptOverlayEvents(song){
       }
     } else if(Math.abs(finalDx) > Math.abs(finalDy) && Math.abs(finalDx) >= 40){
       markSwiped();
+      // (2026-07-13) swipe left/right switches saved Psalm slots at slide edges; prev: stopped at edge
       if(finalDx < 0){
         if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1);
+        else stepPptPsalmSlot(1);
       } else {
         if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
+        else stepPptPsalmSlot(-1);
       }
     }
     deltaX = 0;
@@ -8604,12 +9044,14 @@ function wirePptOverlayEvents(song){
       markSwiped();
       if(dx < 0){
         if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1);
+        else stepPptPsalmSlot(1);
       } else {
         if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
+        else stepPptPsalmSlot(-1);
       }
     } else if(Math.hypot(dx, dy) < 10 && isInPptCorner(e.clientX, e.clientY) && !(e.target && e.target.closest('button, .ppt-float-nav'))){
       markSwiped();
-      goToSlide(state.pptSlideIndex + 1);
+      pptStepSlide(1, true);
       if(state.pptAutoNext) schedulePptAutoNext();
     }
   });
@@ -8624,7 +9066,7 @@ function wirePptOverlayEvents(song){
     if(e.target && e.target.closest('.ppt-float-nav')) return;
     if(isInPptCorner(e.clientX, e.clientY)){
       e.stopPropagation();
-      goToSlide(state.pptSlideIndex - 1);
+      pptStepSlide(-1);
       if(state.pptAutoNext) schedulePptAutoNext();
     }
   });
@@ -8720,8 +9162,8 @@ function wirePptOverlayEvents(song){
         if(now - lastWheelSpeedAt < 120) return;
         lastWheelSpeedAt = now;
         if(state.pptBlanked) toggleBlank();
-        if(e.deltaY > 0){ if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1); }
-        else { if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1); }
+        if(e.deltaY > 0) pptStepSlide(1, false);
+        else pptStepSlide(-1);
       }
       return;
     }
@@ -8783,8 +9225,8 @@ function wirePptOverlayEvents(song){
     const xRatio = state.pptVisuallyRotated
       ? (e.clientY - rect.top) / Math.max(1, rect.height)
       : (e.clientX - rect.left) / Math.max(1, rect.width);
-    if(xRatio < 0.3) goToSlide(state.pptSlideIndex - 1);
-    else if(xRatio > 0.7) goToSlide(state.pptSlideIndex + 1);
+    if(xRatio < 0.3) pptStepSlide(-1);
+    else if(xRatio > 0.7) pptStepSlide(1, true);
     else toggleCleanMode();
   };
 
@@ -8846,7 +9288,7 @@ function wirePptOverlayEvents(song){
     const cx = r.left + (Number(xRatio) || 0) * r.width;
     const cy = r.top + (Number(yRatio) || 0) * r.height;
     if(isInPptCorner(cx, cy)){
-      goToSlide(state.pptSlideIndex - 1);
+      pptStepSlide(-1);
       if(state.pptAutoNext) schedulePptAutoNext();
     }
   };
@@ -8862,6 +9304,7 @@ function wirePptOverlayEvents(song){
     else if(dir === 'slide_last'){ goToSlide(slides.length - 1); showPptSpeedHud('Last Slide'); if(state.pptAutoNext) schedulePptAutoNext(); }
     else if(dir === 'theme') cyclePptThemeShortcut();
     else if(dir === 'lines') cyclePptLinesShortcut();
+    else if(dir === 'branding') togglePptBrandingShortcut();
     else if(dir === 'prev' && prevSong) switchPptSong(prevSong, -1, 'prev');
     else if(dir === 'next' && nextSong) switchPptSong(nextSong, -1, 'next');
   };
@@ -8903,6 +9346,13 @@ function wirePptOverlayEvents(song){
     }
     if(e.button === 1){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      // (2026-07-13) Rear thumb + Middle click toggles church logos ON/OFF; prev: Auto-Next only
+      if(backDown){
+        pptBackBtnUsed = true;
+        midHoldFired = true;
+        togglePptBrandingShortcut();
+        return;
+      }
       midHoldFired = false;
       clearTimeout(midHoldTimer);
       midHoldTimer = setTimeout(()=>{
@@ -9060,7 +9510,12 @@ function openPptMouseGuideModal(){
       desc: 'Hold the rear side button and roll the wheel to resize PPT lyrics live.'
     },
     {
-      hl: 'hl-left', cue: 'drag', badge: 'Hold & Swipe Down',
+      hl: 'hl-back hl-wheel', cue: 'ring', badge: 'Hold + Wheel Click',
+      title: 'Rear Thumb + Wheel Click', action: 'Toggle Church Logos ON / OFF',
+      desc: 'Hold the rear side button and press the scroll wheel to show or hide PPT logos and bookmark.'
+    },
+    {
+      hl: 'hl-left', cue: 'drag', badge: 'Hold & Swipe Down', wide: true,
       title: 'Left Click + Swipe Down', action: 'Exit PPT Mode',
       desc: 'Hold left click anywhere on the slide and swipe downward to close PPT mode.'
     }
@@ -9328,7 +9783,9 @@ function renderViewer(){
         </div>
       </div>
       <!-- (2026-07-13) isolate main content column for tablet horizontal; prev: flat body -->
-      <div class="viewer-main-content" id="viewer-main-content">
+      <div class="viewer-main-content ${state.showStickyPiano ? 'has-sticky-piano' : ''}" id="viewer-main-content">
+        <!-- Subtle corner live clock & Mass service countdown -->
+        <button type="button" class="viewer-clock-pill" id="viewer-clock-pill" title="Live clock & Mass countdown timer" style="display:${localStorage.getItem('ui:hideViewerClock')==='1' ? 'none' : 'inline-flex'};"></button>
         <!-- (2026-07-13) carousel slider track with next/previous slide peek; prev: single wrap -->
         <div class="viewer-slider-track" id="viewer-slider-track">
           ${prevSong ? renderPeekSlide(prevSong, false, fontSize) : ''}
@@ -10007,6 +10464,149 @@ function renderViewer(){
   }
 
   // (2026-07-13) wire sticky piano toggle, key audio, and corner triple tap; prev: none
+  // (2026-07-13) upgraded Mass Service Timer with 8:30am/3:30pm/5pm presets & reminders; prev: basic timer
+  const clockPill = document.getElementById('viewer-clock-pill');
+  if(clockPill){
+    const formatMassCountdown = (diffSec)=>{
+      const hrs = Math.floor(diffSec / 3600);
+      const mins = Math.floor((diffSec % 3600) / 60);
+      const secs = diffSec % 60;
+      if(hrs > 0) return hrs + 'h ' + String(mins).padStart(2,'0') + 'm';
+      return String(mins).padStart(2,'0') + ':' + String(secs).padStart(2,'0');
+    };
+    const scheduleMassClockTime = (hh, mm, label)=>{
+      const dt = new Date();
+      dt.setHours(hh, mm, 0, 0);
+      if(dt.getTime() <= Date.now()) dt.setDate(dt.getDate() + 1);
+      localStorage.setItem('ui:massTimerTarget', String(dt.getTime()));
+      localStorage.setItem('ui:massTimerLabel', label || dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+      localStorage.removeItem('ui:massTimerNotified');
+    };
+    const checkMassReminders = (targetTs, diffSec)=>{
+      if(state.viewerDisplayMode === 'ppt') return;
+      const key = String(targetTs);
+      let fired = {};
+      try{ fired = JSON.parse(localStorage.getItem('ui:massTimerNotified') || '{}') || {}; }catch(e){}
+      if(fired._t !== key) fired = { _t: key };
+      const label = localStorage.getItem('ui:massTimerLabel') || 'Mass';
+      let msg = '';
+      if(diffSec <= 0 && !fired.m0){ fired.m0 = 1; msg = label + ' is starting now!'; }
+      else if(diffSec > 0 && diffSec <= 60 && !fired.m1){ fired.m1 = 1; msg = label + ' starts in 1 minute!'; }
+      else if(diffSec > 60 && diffSec <= 300 && !fired.m5){ fired.m5 = 1; msg = label + ' starts in 5 minutes — get ready'; }
+      if(msg){
+        try{ localStorage.setItem('ui:massTimerNotified', JSON.stringify(fired)); }catch(e){}
+        showToast(msg);
+      }
+    };
+    const updateClockText = ()=>{
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const targetTs = parseInt(localStorage.getItem('ui:massTimerTarget') || '0', 10);
+      clockPill.classList.remove('is-countdown-warn', 'is-countdown-done');
+      if(targetTs > 0){
+        const diffSec = Math.ceil((targetTs - Date.now()) / 1000);
+        checkMassReminders(targetTs, diffSec);
+        if(diffSec <= 0){
+          clockPill.textContent = timeStr + ' · MASS TIME';
+          clockPill.classList.add('is-countdown-done');
+        } else {
+          clockPill.textContent = timeStr + ' · ' + formatMassCountdown(diffSec);
+          if(diffSec <= 300) clockPill.classList.add('is-countdown-warn');
+        }
+      } else {
+        clockPill.textContent = timeStr;
+      }
+    };
+    updateClockText();
+    if(window._viewerClockInterval) clearInterval(window._viewerClockInterval);
+    window._viewerClockInterval = setInterval(()=>{
+      if(!document.getElementById('viewer-clock-pill')){ clearInterval(window._viewerClockInterval); return; }
+      updateClockText();
+    }, 1000);
+    clockPill.onclick = (e)=>{
+      e.stopPropagation();
+      const existing = document.getElementById('viewer-clock-popover');
+      if(existing){ existing.remove(); return; }
+      const targetTs = parseInt(localStorage.getItem('ui:massTimerTarget') || '0', 10);
+      const activeLabel = targetTs > 0 ? (localStorage.getItem('ui:massTimerLabel') || 'Active') : 'Off';
+      const pop = document.createElement('div');
+      pop.id = 'viewer-clock-popover';
+      pop.className = 'viewer-clock-popover';
+      pop.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="font-size:13px;font-weight:800;color:var(--text);">Mass Service Timer</div>
+          <span style="font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,0.08);color:${targetTs>0?'var(--chord)':'var(--text-dim)'};">${escapeHtml(activeLabel)}</span>
+        </div>
+        <div class="viewer-clock-sec-label">Mass Schedule Presets</div>
+        <div class="viewer-clock-schedule-grid">
+          <button type="button" data-mass-hm="8:30" data-mass-lbl="8:30 AM Mass">8:30 AM</button>
+          <button type="button" data-mass-hm="15:30" data-mass-lbl="3:30 PM Mass">3:30 PM</button>
+          <button type="button" data-mass-hm="17:00" data-mass-lbl="5:00 PM Mass">5:00 PM</button>
+        </div>
+        <div class="viewer-clock-sec-label">Quick Countdown</div>
+        <div class="viewer-clock-presets">
+          <button type="button" data-timer-min="5">5m</button>
+          <button type="button" data-timer-min="10">10m</button>
+          <button type="button" data-timer-min="15">15m</button>
+          <button type="button" data-timer-min="30">30m</button>
+        </div>
+        <div class="viewer-clock-sec-label">Custom Mass Time</div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input type="time" id="viewer-clock-time-in" class="viewer-clock-time-input" />
+          <button type="button" id="viewer-clock-set-time" style="padding:7px 13px;border-radius:10px;background:var(--accent);color:#0b101a;border:none;font-size:12px;font-weight:800;cursor:pointer;">Set</button>
+        </div>
+        <div style="font-size:10.5px;color:var(--text-dim);line-height:1.3;">Reminds you at 5 min, 1 min, and Mass start (hidden in PPT mode).</div>
+        <div style="display:flex;justify-content:space-between;gap:6px;padding-top:2px;">
+          <button type="button" id="viewer-clock-clear" style="flex:1;padding:6px;border-radius:9px;background:var(--bg-elev2);border:1px solid var(--line);color:var(--text-dim);font-size:11.5px;font-weight:700;cursor:pointer;">Clear Timer</button>
+          <button type="button" id="viewer-clock-hide" style="flex:1;padding:6px;border-radius:9px;background:var(--bg-elev2);border:1px solid var(--line);color:var(--text-dim);font-size:11.5px;font-weight:700;cursor:pointer;">Hide Clock</button>
+        </div>`;
+      const mainCol = document.getElementById('viewer-main-content');
+      if(mainCol) mainCol.appendChild(pop);
+      pop.addEventListener('click', (ev)=> ev.stopPropagation());
+      pop.querySelectorAll('[data-mass-hm]').forEach(b=>{
+        b.onclick = ()=>{
+          const [hh, mm] = b.getAttribute('data-mass-hm').split(':').map(Number);
+          const lbl = b.getAttribute('data-mass-lbl');
+          scheduleMassClockTime(hh, mm, lbl);
+          updateClockText(); pop.remove();
+          showToast('Reminder set for ' + lbl);
+        };
+      });
+      pop.querySelectorAll('[data-timer-min]').forEach(b=>{
+        b.onclick = ()=>{
+          const mins = parseInt(b.getAttribute('data-timer-min'), 10);
+          localStorage.setItem('ui:massTimerTarget', String(Date.now() + mins * 60000));
+          localStorage.setItem('ui:massTimerLabel', mins + 'm Timer');
+          localStorage.removeItem('ui:massTimerNotified');
+          updateClockText(); pop.remove();
+          showToast('Countdown set for ' + mins + ' minutes');
+        };
+      });
+      pop.querySelector('#viewer-clock-set-time').onclick = ()=>{
+        const v = pop.querySelector('#viewer-clock-time-in').value;
+        if(!v) return;
+        const [hh, mm] = v.split(':').map(Number);
+        const dt = new Date(); dt.setHours(hh, mm, 0, 0);
+        const lbl = dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' Mass';
+        scheduleMassClockTime(hh, mm, lbl);
+        updateClockText(); pop.remove();
+        showToast('Reminder set for ' + lbl);
+      };
+      pop.querySelector('#viewer-clock-clear').onclick = ()=>{
+        localStorage.removeItem('ui:massTimerTarget');
+        localStorage.removeItem('ui:massTimerLabel');
+        localStorage.removeItem('ui:massTimerNotified');
+        updateClockText(); pop.remove();
+      };
+      pop.querySelector('#viewer-clock-hide').onclick = ()=>{
+        localStorage.setItem('ui:hideViewerClock', '1');
+        clockPill.style.display = 'none';
+        pop.remove();
+      };
+      const closeOutside = ()=>{ pop.remove(); document.removeEventListener('click', closeOutside); };
+      setTimeout(()=> document.addEventListener('click', closeOutside), 0);
+    };
+  }
   // (2026-07-13) wire horizontal PPT mouse shortcuts guide modal; prev: none
   const btnViewerMouseGuide = document.getElementById('btn-viewer-mouse-guide');
   if(btnViewerMouseGuide) btnViewerMouseGuide.onclick = (e)=>{
@@ -10398,16 +10998,34 @@ function renderViewer(){
       renderViewer();
       showToast('Added Psalm slot P' + nextSlots.length);
     };
+    // (2026-07-13) auto-paste clipboard on Paste button when Psalm slot is empty; prev: opened empty textarea
     const editBtn = document.getElementById('psalm-btn-edit');
-    if(editBtn) editBtn.onclick = ()=>{
+    if(editBtn) editBtn.onclick = async ()=>{
       if(state.psalmEditing){
         const ta = document.getElementById('psalm-lyrics-input');
         if(ta) savePsalmLyrics(ta.value);
         state.psalmEditing = false;
-      } else {
-        state.psalmPanelCollapsed = false;
-        state.psalmEditing = true;
+        renderViewer();
+        return;
       }
+      const curSlots = getPsalmSlots(song);
+      const isSlotEmpty = !(curSlots[activeSlot] && String(curSlots[activeSlot]).trim());
+      if(isSlotEmpty && navigator.clipboard && typeof navigator.clipboard.readText === 'function'){
+        try{
+          const clip = (await navigator.clipboard.readText() || '').trim();
+          if(clip){
+            state.psalmPanelCollapsed = false;
+            savePsalmLyrics(clip);
+            state.psalmEditing = false;
+            state.psalmMiniSlideIndex = 0;
+            renderViewer();
+            showToast('Pasted into Psalm P' + (activeSlot + 1));
+            return;
+          }
+        }catch(e){}
+      }
+      state.psalmPanelCollapsed = false;
+      state.psalmEditing = true;
       renderViewer();
     };
     const saveBtn = document.getElementById('psalm-btn-save');
@@ -10518,27 +11136,34 @@ function renderViewer(){
         if(!e.changedTouches || !e.changedTouches[0]) return;
         const dx = e.changedTouches[0].clientX - sx;
         const dy = e.changedTouches[0].clientY - sy;
-        // (2026-07-13) compute slides locally to prevent ReferenceError; prev: undefined slides
-        const curSlides = (function(){ const nl = (getPsalmSlots(song)[activeSlot] || '').trim(); return nl ? buildPptSlides({ title: song.title, body: nl }, state.psalmMiniLines || 2) : []; })();
+        // (2026-07-13) skip trailing black slide in mini preview & step P1..P10 on swipe/tap; prev: slide only
+        const allSlots = getPsalmSlots(song);
+        const curSlides = (function(){ const nl = (allSlots[activeSlot] || '').trim(); return nl ? buildPptSlides({ title: song.title, body: nl }, state.psalmMiniLines || 2).filter(x => !x.isEndBlankSlide) : []; })();
         if(Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= 35){
           swiped = true;
           if(dx < 0){
             if(state.psalmMiniSlideIndex < curSlides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
-            else if(activeSlot < slots.length - 1){ state.psalmActiveSlot = activeSlot + 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
+            else if(activeSlot < allSlots.length - 1){ state.psalmActiveSlot = activeSlot + 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
           } else {
             if(state.psalmMiniSlideIndex > 0){ state.psalmMiniSlideIndex--; syncMini(); }
             else if(activeSlot > 0){ state.psalmActiveSlot = activeSlot - 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
           }
         }
       }, { passive: true });
-      // (2026-07-13) compute slides locally on miniStage click; prev: ReferenceError slides
+      // (2026-07-13) tap left/right on mini Psalm stage steps slides & switches saved Psalms; prev: single slot only
       miniStage.onclick = (e)=>{
         if(swiped){ swiped = false; return; }
-        const curSlides = (function(){ const nl = (getPsalmSlots(song)[activeSlot] || '').trim(); return nl ? buildPptSlides({ title: song.title, body: nl }, state.psalmMiniLines || 2) : []; })();
+        const allSlots = getPsalmSlots(song);
+        const curSlides = (function(){ const nl = (allSlots[activeSlot] || '').trim(); return nl ? buildPptSlides({ title: song.title, body: nl }, state.psalmMiniLines || 2).filter(x => !x.isEndBlankSlide) : []; })();
         const r = miniStage.getBoundingClientRect();
         const xRatio = (e.clientX - r.left) / Math.max(1, r.width);
-        if(xRatio < 0.45 && state.psalmMiniSlideIndex > 0){ state.psalmMiniSlideIndex--; syncMini(); }
-        else if(xRatio >= 0.45 && state.psalmMiniSlideIndex < curSlides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
+        if(xRatio < 0.45){
+          if(state.psalmMiniSlideIndex > 0){ state.psalmMiniSlideIndex--; syncMini(); }
+          else if(activeSlot > 0){ state.psalmActiveSlot = activeSlot - 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
+        } else {
+          if(state.psalmMiniSlideIndex < curSlides.length - 1){ state.psalmMiniSlideIndex++; syncMini(); }
+          else if(activeSlot < allSlots.length - 1){ state.psalmActiveSlot = activeSlot + 1; state.psalmMiniSlideIndex = 0; renderViewer(); }
+        }
       };
     }
   }
@@ -11013,6 +11638,11 @@ function renderEditor(){
         <div class="field"><label>Style / genre</label><input id="f-style" value="${escapeHtml(d.style)}" placeholder="e.g. Ballad, Rock, Hymn"/></div>
         <div class="field"><label>Instrument / voice</label><input id="f-instrument" value="${escapeHtml(d.instrument)}" placeholder="e.g. Guitar, Piano, Vocal"/></div>
       </div>
+      <!-- (2026-07-13) manual YouTube practice / lyrics video URL field in editor; prev: none -->
+      <div class="field" style="margin-bottom:12px;">
+        <label>YouTube Practice / Reference Link (optional)</label>
+        <input id="f-reference-url" type="url" value="${escapeHtml(d.referenceUrl || '')}" placeholder="https://youtube.com/watch?v=... (auto lyrics video search if empty)"/>
+      </div>
       <!-- (2026-07-13) song flag selector palette in editor; prev: none -->
       <div class="field" style="margin-bottom:12px;">
         <label style="display:flex;align-items:center;justify-content:space-between;">
@@ -11146,6 +11776,7 @@ function renderEditor(){
       style: (document.getElementById('f-style')?.value || '').trim(),
       instrument: (document.getElementById('f-instrument')?.value || '').trim(),
       introMelody: (document.getElementById('f-intro-melody')?.value || '').trim(),
+      referenceUrl: (document.getElementById('f-reference-url')?.value || '').trim(),
       body: document.getElementById('f-body')?.value || '',
       flag: d.flag || 'none',
       categories: [...(d.categories || [])].sort().join(','),
@@ -11750,6 +12381,7 @@ function renderEditor(){
       ...d,
       flag: d.flag !== undefined && d.flag !== null ? d.flag : ((getSongFlag(d)?.key) || 'none'),
       introMelody: (document.getElementById('f-intro-melody')?.value || '').trim(),
+      referenceUrl: (document.getElementById('f-reference-url')?.value || '').trim(),
       // (2026-07-13) preserve introMelodyCollapsed & hideCueCard; prev: intro only
       introMelodyCollapsed: !!d.introMelodyCollapsed,
       hideCueCard: !!d.hideCueCard,
@@ -11865,6 +12497,118 @@ function renderEditor(){
 function newSetlistItemId(){ return 'i' + uid(); }
 
 // (2026-07-13) match folders ui for setlists with drag reorder & hide/unhide; prev: simple list
+// (2026-07-13) Mass Lineup quick-share code/link encoder & importer; prev: none
+function encodeMassLineupCode(sl){
+  const payload = {
+    n: sl.name || 'Sunday Mass Lineup',
+    d: sl.date || '',
+    c: sl.color || 'purple',
+    p: state.psalmActiveSlot || 0,
+    i: (sl.items || []).map(it => {
+      if(it.type === 'section') return { s: it.label || '' };
+      const song = state.songs.find(x => x.id === it.songId);
+      return { id: it.songId, t: song ? cleanSongTitleForDisplay(song.title) : '' };
+    })
+  };
+  return 'CBP1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+}
+async function importMassLineupCode(rawInput){
+  const str = String(rawInput || '').trim();
+  const match = str.match(/CBP1:[A-Za-z0-9+/=_-]+/) || (str.includes('lineup=') ? [decodeURIComponent((str.split('lineup=')[1] || '').split('&')[0])] : null);
+  const code = match ? match[0] : str;
+  const b64 = code.replace(/^CBP1:/, '').trim();
+  const data = JSON.parse(decodeURIComponent(escape(atob(b64))));
+  if(!data || !Array.isArray(data.i)) throw new Error('Invalid lineup code');
+  const norm = (x)=> String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const items = [];
+  for(const row of data.i){
+    if(typeof row.s === 'string'){
+      items.push({ type: 'section', label: row.s });
+    } else {
+      let found = state.songs.find(x => x.id === row.id);
+      if(!found && row.t){
+        const nt = norm(row.t);
+        found = state.songs.find(x => norm(cleanSongTitleForDisplay(x.title)) === nt);
+      }
+      if(found) items.push({ type: 'song', songId: found.id });
+    }
+  }
+  if(typeof data.p === 'number' && data.p >= 0) state.psalmActiveSlot = data.p;
+  const newSl = {
+    id: uid(),
+    name: data.n || 'Shared Mass Lineup',
+    date: data.d || '',
+    color: data.c || 'purple',
+    isTemplate: false,
+    enabledInChips: true,
+    items,
+    dateModified: Date.now()
+  };
+  state.setlists.unshift(newSl);
+  LocalAdapter.save('setlist:' + newSl.id, newSl);
+  await Store.saveSetlist(newSl).catch(()=>{});
+  state.activeSetlistId = newSl.id;
+  state.view = 'setlist-editor';
+  showToast('Imported "' + newSl.name + '" (' + items.filter(x=>x.type==='song').length + ' songs)');
+  render();
+}
+function openShareLineupModal(sl){
+  const old = document.getElementById('lineup-share-modal');
+  if(old) old.remove();
+  const code = encodeMassLineupCode(sl);
+  const baseUrl = (location.protocol === 'http:' || location.protocol === 'https:') ? (location.origin + location.pathname + '?lineup=' + encodeURIComponent(code)) : code;
+  const modal = document.createElement('div');
+  modal.id = 'lineup-share-modal';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,8,16,0.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div style="width:min(92vw,460px);background:var(--bg-elev);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,0.65);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <div style="font-weight:800;font-size:15px;color:var(--text);">Share Mass Lineup</div>
+        <button type="button" class="icon-btn" id="btn-close-share-sl" style="width:30px;height:30px;">${iconClose()}</button>
+      </div>
+      <div style="font-size:12px;color:var(--text-dim);margin-bottom:10px;">Includes all songs, Mass sections, and active Psalm slot (P${(state.psalmActiveSlot||0)+1}).</div>
+      <textarea readonly id="share-lineup-box" rows="3" style="width:100%;box-sizing:border-box;background:var(--bg-elev2);border:1px solid var(--line);border-radius:10px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:11px;padding:9px;resize:none;">${escapeHtml(code)}</textarea>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button type="button" class="btn btn-primary" id="btn-copy-lineup-link" style="flex:1;">Copy Share Link</button>
+        <button type="button" class="btn btn-secondary" id="btn-copy-lineup-code" style="flex:1;">Copy Code</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e)=>{ if(e.target === modal) modal.remove(); });
+  modal.querySelector('#btn-close-share-sl').onclick = ()=> modal.remove();
+  modal.querySelector('#btn-copy-lineup-link').onclick = ()=>{
+    navigator.clipboard?.writeText(baseUrl).then(()=> showToast('Share link copied')).catch(()=> showToast('Copy from box above'));
+  };
+  modal.querySelector('#btn-copy-lineup-code').onclick = ()=>{
+    navigator.clipboard?.writeText(code).then(()=> showToast('Lineup code copied')).catch(()=> showToast('Copy from box above'));
+  };
+}
+function openImportLineupModal(){
+  const old = document.getElementById('lineup-import-modal');
+  if(old) old.remove();
+  const modal = document.createElement('div');
+  modal.id = 'lineup-import-modal';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,8,16,0.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div style="width:min(92vw,460px);background:var(--bg-elev);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,0.65);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <div style="font-weight:800;font-size:15px;color:var(--text);">Import Shared Mass Lineup</div>
+        <button type="button" class="icon-btn" id="btn-close-imp-sl" style="width:30px;height:30px;">${iconClose()}</button>
+      </div>
+      <textarea id="import-lineup-input" rows="3" placeholder="Paste CBP1:... lineup code or shared link here..." style="width:100%;box-sizing:border-box;background:var(--bg-elev2);border:1px solid var(--line);border-radius:10px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:11.5px;padding:9px;resize:none;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button type="button" class="btn btn-primary" id="btn-run-imp-sl" style="flex:1;">Import Lineup</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e)=>{ if(e.target === modal) modal.remove(); });
+  modal.querySelector('#btn-close-imp-sl').onclick = ()=> modal.remove();
+  modal.querySelector('#btn-run-imp-sl').onclick = async ()=>{
+    const val = modal.querySelector('#import-lineup-input').value;
+    try{ await importMassLineupCode(val); modal.remove(); }
+    catch(err){ showToast('Invalid lineup code'); }
+  };
+}
 function renderSetlistsView(){
   if(isPptOnlyUser()){ state.view = 'list'; return renderListView(); }
   const renderPreviewChips = ()=>{
@@ -11909,6 +12653,7 @@ function renderSetlistsView(){
     <div class="topbar">
       <button class="icon-btn" id="btn-back-setlists">${iconBack()}</button>
       <h1>Setlists / Mass Plans</h1>
+      <button class="icon-btn" id="btn-import-lineup-code" title="Import Shared Mass Lineup Code" style="color:var(--accent);font-size:12px;font-weight:800;width:auto;padding:0 10px;">Import Code</button>
       <button class="icon-btn" id="btn-top-add-setlist" title="New Setlist" style="color:#a855f7;">${iconSetlist()}</button>
     </div>
     <div class="list-wrap" id="setlists-page-wrap" style="padding:14px 16px 80px;">
@@ -11934,6 +12679,8 @@ function renderSetlistsView(){
 
   document.getElementById('btn-back-setlists').onclick = ()=>{ state.view='list'; render(); };
   const addSetlist = ()=>{ state.modal = {type:'new-setlist'}; renderSetlistsView(); };
+  const impLineupBtn = document.getElementById('btn-import-lineup-code');
+  if(impLineupBtn) impLineupBtn.onclick = ()=> openImportLineupModal();
   const topAdd = document.getElementById('btn-top-add-setlist');
   if(topAdd) topAdd.onclick = addSetlist;
   const fabAdd = document.getElementById('fab-add-setlist-page');
@@ -12394,6 +13141,47 @@ function renderSettingsView() {
         </div>
       </div>
 
+      <!-- (2026-07-13) PPT Parish & Choir Logo switcher & cloud uploader in Settings; prev: hardcoded -->
+      <div class="letter-divider">PPT PARISH &amp; CHOIR LOGOS</div>
+      <div class="settings-card" style="background:var(--bg-elev);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:18px;">
+        ${(function(){
+          const logos = getPptLogosState();
+          return `
+            <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px;line-height:1.45;">
+              Choose which Parish logo appears on the top-left and which Choir logo appears inside the top-right bookmark in PPT mode. Uploaded logos are saved and synced across your devices.
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+              <div style="font-weight:800;font-size:13px;color:var(--text);">Top-Left Parish / Church Logo</div>
+              ${!isPptOnlyUser() ? '<button type="button" class="btn btn-secondary" id="btn-add-parish-logo" style="padding:5px 11px;font-size:11.5px;min-height:30px;">+ Add Parish</button>' : ''}
+            </div>
+            <div class="logo-mgr-grid" style="margin-bottom:16px;">
+              ${logos.parishes.map(p => `
+                <div class="logo-mgr-card ${logos.activeParishId === p.id ? 'is-selected' : ''}" data-select-parish="${escapeHtml(p.id)}">
+                  ${(!p.isDefault && !isPptOnlyUser()) ? `<button type="button" class="logo-mgr-del" data-del-parish="${escapeHtml(p.id)}" title="Delete parish logo">&times;</button>` : ''}
+                  <img class="logo-mgr-thumb" src="${escapeHtml(p.logoData)}" alt="" />
+                  <div class="logo-mgr-name">${escapeHtml(p.name)}</div>
+                  ${logos.activeParishId === p.id ? '<span class="logo-mgr-badge">Active</span>' : ''}
+                </div>
+              `).join('')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+              <div style="font-weight:800;font-size:13px;color:var(--text);">Top-Right Choir Bookmark Logo</div>
+              ${!isPptOnlyUser() ? '<button type="button" class="btn btn-secondary" id="btn-add-choir-logo" style="padding:5px 11px;font-size:11.5px;min-height:30px;">+ Add Choir</button>' : ''}
+            </div>
+            <div class="logo-mgr-grid">
+              ${logos.choirs.map(c => `
+                <div class="logo-mgr-card ${logos.activeChoirId === c.id ? 'is-selected' : ''}" data-select-choir="${escapeHtml(c.id)}">
+                  ${(!c.isDefault && !isPptOnlyUser()) ? `<button type="button" class="logo-mgr-del" data-del-choir="${escapeHtml(c.id)}" title="Delete choir logo">&times;</button>` : ''}
+                  <div class="logo-mgr-bookmark-thumb"><img src="${escapeHtml(c.logoData)}" alt="" /></div>
+                  <div class="logo-mgr-name">${escapeHtml(c.name)}</div>
+                  ${logos.activeChoirId === c.id ? '<span class="logo-mgr-badge">Active</span>' : ''}
+                </div>
+              `).join('')}
+            </div>
+          `;
+        })()}
+      </div>
+
       <!-- Display & Battery Optimization -->
       <div class="letter-divider">SCREEN WAKE LOCK (STAGE & BATTERY)</div>
       <div class="settings-card" style="background:var(--bg-elev);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:18px;">
@@ -12508,6 +13296,61 @@ function renderSettingsView() {
     };
   });
 
+  // (2026-07-13) wire PPT Parish & Choir Logo select, upload & delete in Settings; prev: none
+  const addParishBtn = document.getElementById('btn-add-parish-logo');
+  if(addParishBtn) addParishBtn.onclick = ()=> openUploadPptLogoModal('parish');
+  const addChoirBtn = document.getElementById('btn-add-choir-logo');
+  if(addChoirBtn) addChoirBtn.onclick = ()=> openUploadPptLogoModal('choir');
+  document.querySelectorAll('[data-select-parish]').forEach(el=>{
+    el.onclick = async ()=>{
+      const id = el.getAttribute('data-select-parish');
+      const st = getPptLogosState();
+      if(st.activeParishId === id) return;
+      st.activeParishId = id;
+      state.pptLogos = normalizePptLogosState(st);
+      await Store.savePptLogos(state.pptLogos).catch(()=>{});
+      showToast('Active Parish logo updated');
+      renderSettingsView();
+    };
+  });
+  document.querySelectorAll('[data-select-choir]').forEach(el=>{
+    el.onclick = async ()=>{
+      const id = el.getAttribute('data-select-choir');
+      const st = getPptLogosState();
+      if(st.activeChoirId === id) return;
+      st.activeChoirId = id;
+      state.pptLogos = normalizePptLogosState(st);
+      await Store.savePptLogos(state.pptLogos).catch(()=>{});
+      showToast('Active Choir logo updated');
+      renderSettingsView();
+    };
+  });
+  document.querySelectorAll('[data-del-parish]').forEach(btn=>{
+    btn.onclick = async (e)=>{
+      e.stopPropagation();
+      const id = btn.getAttribute('data-del-parish');
+      const st = getPptLogosState();
+      st.parishes = st.parishes.filter(p => p.id !== id);
+      if(st.activeParishId === id) st.activeParishId = 'default_shrine';
+      state.pptLogos = normalizePptLogosState(st);
+      await Store.savePptLogos(state.pptLogos).catch(()=>{});
+      showToast('Parish logo removed');
+      renderSettingsView();
+    };
+  });
+  document.querySelectorAll('[data-del-choir]').forEach(btn=>{
+    btn.onclick = async (e)=>{
+      e.stopPropagation();
+      const id = btn.getAttribute('data-del-choir');
+      const st = getPptLogosState();
+      st.choirs = st.choirs.filter(c => c.id !== id);
+      if(st.activeChoirId === id) st.activeChoirId = 'default_choir';
+      state.pptLogos = normalizePptLogosState(st);
+      await Store.savePptLogos(state.pptLogos).catch(()=>{});
+      showToast('Choir logo removed');
+      renderSettingsView();
+    };
+  });
   const sortFold = document.getElementById('btn-settings-sort-folders');
   if(sortFold) sortFold.onclick = ()=>{ state.modal = { type:'sort-folders' }; render(); };
 
@@ -12583,6 +13426,7 @@ function renderSetlistEditor(){
     <div class="topbar">
       <button class="icon-btn" id="btn-back">${iconBack()}</button>
       <h1 style="font-size:16px;font-weight:800;">${escapeHtml(sl.name)}</h1>
+      <button class="icon-btn" id="btn-share-setlist" title="Share Mass Lineup Link/Code" style="color:var(--accent);"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
       <button class="icon-btn" id="btn-rename-setlist" title="Rename Plan">${iconEdit()}</button>
       <button class="icon-btn" id="btn-delete-setlist" title="Delete Plan" style="color:var(--danger);">${iconTrash()}</button>
     </div>
@@ -12630,6 +13474,8 @@ function renderSetlistEditor(){
     };
   }
   document.getElementById('btn-back').onclick = ()=>{ state.view='setlists'; state.currentSetlistId=null; render(); };
+  const shareSlBtn = document.getElementById('btn-share-setlist');
+  if(shareSlBtn) shareSlBtn.onclick = ()=> openShareLineupModal(sl);
   document.getElementById('btn-rename-setlist').onclick = ()=>{ state.modal = {type:'rename-setlist', id: sl.id}; renderSetlistEditor(); };
   // (2026-07-13) confirm modal for setlist deletion; prev: window.confirm
   document.getElementById('btn-delete-setlist').onclick = ()=>{
@@ -13483,9 +14329,10 @@ function modalHtml(){
               <button class="btn btn-primary" id="btn-save-folder-name" style="flex:0 0 auto;padding:8px 14px;min-height:38px;font-size:13px;">Rename</button>
             </div>
           </div>
-          <!-- (2026-07-13) add Duplicate Folder button in edit-folder modal; prev: none -->
-          <div style="margin-bottom:12px;">
-            <button type="button" class="btn btn-secondary" id="btn-duplicate-folder" style="width:100%;min-height:38px;font-size:13px;font-weight:700;">Duplicate Folder</button>
+          <!-- (2026-07-13) add Share Lineup beside Duplicate Folder on chip long-press; prev: duplicate only -->
+          <div style="display:flex;gap:8px;margin-bottom:12px;">
+            <button type="button" class="btn btn-secondary" id="btn-duplicate-folder" style="flex:1;min-height:38px;font-size:12.5px;font-weight:700;">Duplicate Folder</button>
+            <button type="button" class="btn btn-primary" id="btn-share-folder-lineup" style="flex:1;min-height:38px;font-size:12.5px;font-weight:700;">Share Lineup</button>
           </div>
           <div class="field" style="margin-bottom:12px;">
             <label>Folder & Chip Color Theme (${escapeHtml(ct.label)})</label>
@@ -14423,6 +15270,37 @@ function wireModal(){
   });
   // (2026-07-13) open confirm-rename-folder modal then close & toast; prev: stay open
   // (2026-07-13) wire Duplicate Folder action in edit-folder modal; prev: none
+  // (2026-07-13) wire Share Lineup from folder chip long-press modal; prev: setlist editor only
+  const shareFolderBtn = document.getElementById('btn-share-folder-lineup');
+  if(shareFolderBtn){
+    shareFolderBtn.onclick = ()=>{
+      const srcFolder = state.modal && state.modal.folder;
+      if(!srcFolder) return;
+      const inFolder = state.songs.filter(x => (x.categories || []).includes(srcFolder) && !(Array.isArray(x.excludedFolders) && x.excludedFolders.includes(srcFolder)));
+      const items = [];
+      const added = new Set();
+      (state.massParts || []).forEach(part => {
+        const partSongs = inFolder.filter(x => Array.isArray(x.massParts) && x.massParts.includes(part));
+        if(partSongs.length){
+          items.push({ type: 'section', label: part });
+          partSongs.forEach(ps => { items.push({ type: 'song', songId: ps.id }); added.add(ps.id); });
+        }
+      });
+      const rest = inFolder.filter(x => !added.has(x.id));
+      if(rest.length){
+        items.push({ type: 'section', label: 'Other Songs' });
+        rest.forEach(ps => items.push({ type: 'song', songId: ps.id }));
+      }
+      state.modal = null;
+      render();
+      openShareLineupModal({
+        name: srcFolder,
+        date: new Date().toLocaleDateString(),
+        color: (state.folderColors && state.folderColors[srcFolder]) || 'blue',
+        items
+      });
+    };
+  }
   const dupFolderBtn = document.getElementById('btn-duplicate-folder');
   if(dupFolderBtn){
     dupFolderBtn.onclick = ()=>{
@@ -15747,9 +16625,11 @@ if('serviceWorker' in navigator){
       }).catch(()=>{});
       return;
     }
+    // (2026-07-13) only reload on SW upgrade, never on first Incognito claim; prev: reloaded on first load
+    const hadSwController = !!navigator.serviceWorker.controller;
     let swRefreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', ()=>{
-      if(swRefreshing) return;
+      if(!hadSwController || swRefreshing) return;
       swRefreshing = true;
       window.location.reload();
     });
@@ -15821,6 +16701,15 @@ function subscribeRealtimeSync(){
               try{ state.categories = JSON.parse(val); changed = true; }catch(e){}
             } else if(docId === 'meta:massparts'){
               try{ state.massParts = JSON.parse(val); changed = true; }catch(e){}
+            } else if(docId === 'meta:pptLogos'){
+              try{
+                const pl = JSON.parse(change.doc.data().value);
+                if(pl && typeof pl === 'object'){
+                  state.pptLogos = normalizePptLogosState(pl);
+                  LocalAdapter.set('meta:pptLogos', JSON.stringify(state.pptLogos));
+                  changed = true;
+                }
+              }catch(e){}
             } else if(docId === 'meta:folderColors'){
               try{ state.folderColors = JSON.parse(val) || {}; applyFolderTheme(state.filterCat); changed = true; }catch(e){}
             } else if(docId === 'meta:cueChordsV2' || docId === 'meta:cueChords'){

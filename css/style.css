@@ -503,7 +503,8 @@ body.theme-light .chord-follow-next-btn{background:rgba(234,179,8,0.2);color:#92
 .chart-slide *::-webkit-scrollbar,
 .masspart-cue-card::-webkit-scrollbar,
 .dialogue-cue-item::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}
-.chart-title{font-family:'Manrope';font-size:1.33em;font-weight:800;margin-bottom:2px;overflow-wrap:anywhere;word-break:break-word;}
+/* (2026-07-13) add sans-serif fallback on chart-title so it never renders Times New Roman; prev: Manrope only */
+.chart-title{font-family:'Manrope','Roboto',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:1.33em;font-weight:800;margin-bottom:2px;overflow-wrap:anywhere;word-break:break-word;}
 .chart-artist{font-size:0.87em;color:var(--text-dim);margin-bottom:8px;overflow-wrap:anywhere;}
 .chart-meta-inline{font-size:0.77em;color:var(--text-dim);margin-bottom:18px;line-height:1.7;}
 .chart-body{font-family:'JetBrains Mono',monospace;white-space:pre-wrap !important;overflow-wrap:anywhere;word-break:break-word;line-height:1.85;font-size:1em;
@@ -2837,12 +2838,14 @@ body.is-ppt-only-account #menu-export {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 16px;
+  padding: 15px 16px;
   border-radius: 14px;
   background: var(--bg-elev2);
   border: 1px solid var(--line);
   position: relative;
-  min-height: 112px;
+  min-height: 118px;
+  height: auto;
+  overflow: visible;
 }
 /* (2026-07-13) section dividers & full-width single cards for paired mouse guide; prev: flat grid */
 .mouse-guide-section-label {
@@ -2988,4 +2991,442 @@ body.is-ppt-only-account #menu-export {
   .mouse-guide-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* (2026-07-13) place branding behind lyrics, soften & raise right glow, crisp NEXT & lyric shadow; prev: z-index 3 over text */
+.ppt-brand-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  display: none;
+}
+.ppt-presentation-overlay.has-ppt-branding .ppt-brand-layer {
+  display: block;
+}
+.ppt-presentation-overlay.has-ppt-branding .ppt-inner-container {
+  position: relative;
+  z-index: 2;
+}
+/* (2026-07-13) keep PPT layers above brand without breaking absolute NEXT preview; prev: position relative */
+.ppt-presentation-overlay.has-ppt-branding .ppt-topbar,
+.ppt-presentation-overlay.has-ppt-branding .ppt-slide-stage,
+.ppt-presentation-overlay.has-ppt-branding .ppt-footer,
+.ppt-presentation-overlay.has-ppt-branding .ppt-progress-track {
+  position: relative;
+  z-index: 2;
+}
+.ppt-presentation-overlay.has-ppt-branding .ppt-next-preview {
+  z-index: 3;
+}
+.ppt-presentation-overlay.is-end-blank-slide .ppt-brand-layer {
+  display: none !important;
+}
+/* (2026-07-13) keep classic dark-gray bg, softer right glow & larger cropped watermark; prev: jet black */
+.ppt-brand-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 36% 44% at 100% 72%,
+    color-mix(in srgb, var(--ppt-brand-deep, #0b2a8f) 48%, transparent) 0%,
+    color-mix(in srgb, var(--ppt-brand-deep, #0b2a8f) 14%, transparent) 44%,
+    transparent 74%
+  );
+  opacity: 0.28;
+}
+/* Larger bottom-left choir emblem only (bottom text cropped out) at subtle low opacity */
+.ppt-brand-watermark {
+  position: absolute;
+  left: -26px;
+  bottom: -108px;
+  width: clamp(280px, 34vw, 480px);
+  height: auto;
+  opacity: 0.032;
+  clip-path: inset(0 0 26% 0);
+  filter: none;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-brand-watermark {
+  filter: invert(1);
+  opacity: 0.03;
+}
+/* Studio-clean lyric shadow & legible bottom-right NEXT preview in branded PPT */
+.ppt-presentation-overlay.has-ppt-branding:not([data-ppt-theme="light"]) .ppt-lyric-line {
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.58);
+}
+.ppt-presentation-overlay.has-ppt-branding .ppt-next-preview {
+  color: rgba(255, 255, 255, 0.44);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.ppt-presentation-overlay.has-ppt-branding[data-ppt-theme="light"] .ppt-next-preview {
+  color: rgba(15, 23, 42, 0.45);
+  text-shadow: none;
+}
+/* Refined compact top header bar */
+.ppt-brand-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: max(12px, env(safe-area-inset-top)) clamp(16px, 2.4vw, 32px) 0;
+  transition: opacity 180ms ease;
+}
+.ppt-presentation-overlay:not(.is-clean-mode) .ppt-brand-header,
+.ppt-presentation-overlay.is-blanked .ppt-brand-header,
+.ppt-presentation-overlay.is-blanked .ppt-brand-glow,
+.ppt-presentation-overlay.is-blanked .ppt-brand-watermark {
+  opacity: 0;
+}
+/* Top-left compact shrine logo & text */
+.ppt-brand-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+.ppt-brand-shrine-img {
+  width: clamp(34px, 4vw, 46px);
+  height: clamp(34px, 4vw, 46px);
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.55));
+}
+.ppt-brand-shrine-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.12;
+  color: rgba(255, 255, 255, 0.96);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+/* (2026-07-13) size Roboto Condensed parish title to align cleanly with address width; prev: 20px */
+.ppt-brand-shrine-title {
+  font-family: 'Roboto Condensed', 'Roboto', Arial, sans-serif;
+  font-size: clamp(10.5px, 1.08vw, 13.5px);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ppt-brand-shrine-sub {
+  font-family: 'Roboto', Arial, sans-serif;
+  font-size: clamp(8.5px, 0.9vw, 11.5px);
+  font-style: normal;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.66);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-brand-shrine-text {
+  color: #0f172a;
+  text-shadow: none;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-brand-shrine-sub {
+  color: #475569;
+}
+/* Top-right Mass part badge & deep saturated hanging bookmark ribbon */
+.ppt-brand-right {
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(12px, 1.5vw, 18px);
+}
+.ppt-brand-part-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: clamp(14px, 2vh, 22px);
+}
+.ppt-brand-part-bar {
+  width: 3.5px;
+  height: clamp(15px, 1.7vw, 21px);
+  border-radius: 2px;
+  background: var(--ppt-brand-accent, #2563eb);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--ppt-brand-accent, #2563eb) 75%, transparent);
+}
+.ppt-brand-part-label {
+  font-family: 'Montserrat', 'Manrope', sans-serif;
+  font-size: clamp(11px, 1.35vw, 16px);
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.96);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-brand-part-label {
+  color: #0f172a;
+  text-shadow: none;
+}
+.ppt-brand-bookmark {
+  position: relative;
+  top: calc(-1 * max(12px, env(safe-area-inset-top)));
+  width: clamp(64px, 6.6vw, 88px);
+  height: clamp(82px, 8.6vw, 110px);
+  background: linear-gradient(180deg, var(--ppt-brand-deep, #0b2a8f) 0%, color-mix(in srgb, var(--ppt-brand-deep, #0b2a8f) 70%, #02040d) 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 78%, 50% 100%, 0 78%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 4px 18px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+}
+.ppt-brand-bookmark-img {
+  width: 94%;
+  height: auto;
+  max-height: 86%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.5));
+}
+/* (2026-07-13) keep Blank screen 100% pure black with no centered emblem; prev: showed dim logo */
+.ppt-brand-blank-emblem {
+  display: none !important;
+}
+/* Ensure optically centered lyrics with generous breathing room */
+.ppt-presentation-overlay.has-ppt-branding.is-clean-mode .ppt-slide-stage {
+  padding: clamp(72px, 11vh, 96px) clamp(24px, 4.5vw, 68px) clamp(38px, 6vh, 56px);
+}
+
+/* (2026-07-13) YouTube practice & lyrics video pills + viewer corner clock/timer; prev: plain link */
+.yt-practice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.36);
+  color: #fca5a5;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 140ms ease, transform 100ms ease;
+}
+.yt-practice-pill:hover {
+  background: rgba(239, 68, 68, 0.24);
+}
+.yt-practice-pill.is-lyrics-search {
+  background: rgba(92, 162, 240, 0.14);
+  border-color: rgba(92, 162, 240, 0.34);
+  color: var(--accent);
+}
+.viewer-clock-pill {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.78);
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  font-family: 'JetBrains Mono', 'Manrope', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  transition: border-color 160ms ease, color 160ms ease, bottom 180ms ease;
+}
+.viewer-clock-pill:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.viewer-clock-pill.is-countdown-warn {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.55);
+}
+.viewer-clock-pill.is-countdown-done {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.7);
+  animation: pptAutoPulse 1.2s ease-in-out infinite;
+}
+.viewer-main-content.has-sticky-piano .viewer-clock-pill {
+  bottom: 224px;
+}
+/* (2026-07-13) refined frosted Mass Service Timer popover with schedule presets; prev: basic box */
+.viewer-clock-popover {
+  position: absolute;
+  right: 14px;
+  bottom: 54px;
+  z-index: 35;
+  width: 268px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(17, 24, 39, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.viewer-main-content.has-sticky-piano .viewer-clock-popover {
+  bottom: 264px;
+}
+.viewer-clock-sec-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: -4px;
+}
+.viewer-clock-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.viewer-clock-schedule-grid button {
+  padding: 7px 4px;
+  border-radius: 10px;
+  background: rgba(92, 162, 240, 0.12);
+  border: 1px solid rgba(92, 162, 240, 0.3);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 140ms ease, transform 100ms ease;
+}
+.viewer-clock-schedule-grid button:hover {
+  background: rgba(92, 162, 240, 0.24);
+}
+.viewer-clock-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.viewer-clock-presets button {
+  padding: 6px 4px;
+  border-radius: 9px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.viewer-clock-presets button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.viewer-clock-time-input {
+  flex: 1;
+  background: var(--bg-elev2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-family: 'JetBrains Mono', monospace;
+  color-scheme: dark;
+}
+/* (2026-07-13) Settings PPT Parish & Choir Logo manager grid; prev: hardcoded single logo */
+.logo-mgr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.logo-mgr-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+  padding: 12px 10px;
+  border-radius: 14px;
+  background: var(--bg-elev2);
+  border: 1.5px solid var(--line);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, transform 100ms ease;
+}
+.logo-mgr-card:hover {
+  border-color: var(--accent);
+}
+.logo-mgr-card.is-selected {
+  border-color: var(--accent);
+  background: rgba(92, 162, 240, 0.12);
+  box-shadow: 0 0 0 1px rgba(92, 162, 240, 0.35);
+}
+.logo-mgr-thumb {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.logo-mgr-bookmark-thumb {
+  width: 46px;
+  height: 56px;
+  background: linear-gradient(180deg, #0a2b8f 0%, #040d33 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 78%, 50% 100%, 0 78%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 4px 12px;
+}
+.logo-mgr-bookmark-thumb img {
+  width: 88%;
+  max-height: 82%;
+  object-fit: contain;
+}
+.logo-mgr-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.logo-mgr-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #0b101a;
+}
+.logo-mgr-del {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(11, 16, 26, 0.85);
+  color: var(--danger);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+/* (2026-07-13) inline spinner preloader for Sign In buttons; prev: no loader */
+@keyframes authBtnSpin {
+  to { transform: rotate(360deg); }
+}
+.auth-btn-spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: authBtnSpin 0.7s linear infinite;
+  vertical-align: middle;
+  flex-shrink: 0;
 }

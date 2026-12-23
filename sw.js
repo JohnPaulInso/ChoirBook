@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v233 for Android native right-click bridge & clean NEXT preview; prev: v232
-const CACHE_NAME = 'songbook-shell-v233';
+// (2026-07-13) bump cache to v255 to align parish title width with address; prev: v254
+const CACHE_NAME = 'songbook-shell-v255';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
@@ -16,6 +16,8 @@ const SHELL_FILES = [
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/shrine-logo.webp',
+  './icons/choir-logo-white.webp',
   './MASS%20SONGS%20BOGO%20-%20JPI.gsma',
   './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma',
   './PERSONAL%20SONGS%20-%20JPI.gsma',
@@ -37,8 +39,11 @@ const SHELL_FILES = [
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
+  // (2026-07-13) cache each shell file individually so one miss never aborts font caching; prev: cache.addAll
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll([...new Set(SHELL_FILES)])).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled([...new Set(SHELL_FILES)].map((f) => cache.add(f).catch(() => {})))
+    ).catch(() => {})
   );
 });
 
@@ -78,7 +83,7 @@ self.addEventListener('fetch', (event) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const clone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+          caches.open(CACHE_NAME).theefn((cache) => cache.put(event.request, clone)).catch(() => {});
         }
         return networkResponse;
       }).catch(() => cachedResponse);

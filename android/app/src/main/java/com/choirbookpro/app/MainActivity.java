@@ -168,6 +168,14 @@ public class MainActivity extends BridgeActivity {
                 return true;
             }
             if (btn == MotionEvent.BUTTON_TERTIARY) {
+                // (2026-07-13) Rear thumb + Middle click toggles PPT church logos ON/OFF; prev: wheel only
+                if (backBtnHeld) {
+                    if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                        backBtnUsed = true;
+                        emitPptMouseSide("branding");
+                    }
+                    return true;
+                }
                 if (action == MotionEvent.ACTION_BUTTON_PRESS) {
                     midBtnHeld = true;
                     midBtnHoldFired = false;
