@@ -3211,12 +3211,13 @@ body.is-ppt-only-account #menu-export {
   border-color: rgba(92, 162, 240, 0.34);
   color: var(--accent);
 }
-/* (2026-07-13) ultra-subtle low-opacity viewer clock pill dynamically seated above trays; prev: 0.78 overlapped */
+/* (2026-07-13) fixed-position viewer clock pill immune to autoscroll jitter; prev: absolute in scroll col */
 .viewer-clock-pill {
-  position: absolute;
+  position: fixed;
   right: 12px;
   bottom: 12px;
   z-index: 25;
+  transform: translateZ(0);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3250,9 +3251,9 @@ body.is-ppt-only-account #menu-export {
   border-color: rgba(248, 113, 113, 0.7);
   animation: pptAutoPulse 1.2s ease-in-out infinite;
 }
-/* (2026-07-13) refined frosted Mass Service Timer popover with schedule presets; prev: basic box */
+/* (2026-07-13) fixed-position Mass Service Timer popover aligned to fixed clock; prev: absolute */
 .viewer-clock-popover {
-  position: absolute;
+  position: fixed;
   right: 14px;
   bottom: 54px;
   z-index: 35;

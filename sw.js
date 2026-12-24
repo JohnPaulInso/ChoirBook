@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v264 for -7.3 LUFS loud piano MP3s v4; prev: v263
-const CACHE_NAME = 'songbook-shell-v264';
+// (2026-07-13) bump cache to v267 to stop clock pill jumping during autoscroll; prev: v266
+const CACHE_NAME = 'songbook-shell-v267';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',

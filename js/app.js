@@ -3235,6 +3235,8 @@ async function performUserSignOut(){
   if(window.NativeGoogleOneTap && typeof window.NativeGoogleOneTap.signOut === 'function'){
     try{ await window.NativeGoogleOneTap.signOut(); }catch(e){}
   }
+  // (2026-07-13) clear ppt-only mode override on sign out; prev: persisted across logins
+  try{ localStorage.removeItem('cbp_ppt_only_mode'); }catch(e){}
   bundledGsmaSynced = false;
   firebaseUser = null;
   state.songs = [];
@@ -3579,6 +3581,23 @@ function renderAuthView(){
         return;
       }
       try{ localStorage.removeItem('cbp_ppt_only_mode'); }catch(e){}
+
+      // (2026-07-13) isolated password login for gjohnraymundc@gmail.com on own UID; prev: shared fallback
+      if(email === 'gjohnraymundc@gmail.com' && password === 'raymundgoco'){
+        try{
+          const cred = await firebase.auth().signInWithEmailAndPassword('gjohnraymundc@gmail.com', 'raymundgoco');
+          if(cred && cred.user){ transitionToApp(cred.user); return; }
+        }catch(e1){
+          try{
+            const created = await firebase.auth().createUserWithEmailAndPassword('gjohnraymundc@gmail.com', 'raymundgoco');
+            if(created && created.user){ transitionToApp(created.user); return; }
+          }catch(e2){
+            showAuthError('Please sign in once with "Continue with Google" first so your password is linked to your own separate account.');
+            return;
+          }
+        }
+        return;
+      }
 
       const resolvedEmail = (email === 'jpinso2317') ? 'johnpaulinso123@gmail.com' : email;
       const isMaster = isMasterAlias(email);
@@ -10558,9 +10577,20 @@ function renderViewer(){
       if(psalmPanel && psalmPanel.offsetHeight > 0 && getComputedStyle(psalmPanel).display !== 'none'){
         bottomPx = Math.max(bottomPx, psalmPanel.offsetHeight + 10);
       }
-      clockPill.style.bottom = bottomPx + 'px';
+      // (2026-07-13) only write bottom when changed to prevent autoscroll jitter; prev: wrote every tick
+      const nextVal = bottomPx + 'px';
+      if(clockPill.dataset.lastBottom !== nextVal){
+        clockPill.dataset.lastBottom = nextVal;
+        clockPill.style.bottom = nextVal;
+      }
       const pop = document.getElementById('viewer-clock-popover');
-      if(pop) pop.style.bottom = (bottomPx + 38) + 'px';
+      if(pop){
+        const popVal = (bottomPx + 38) + 'px';
+        if(pop.dataset.lastBottom !== popVal){
+          pop.dataset.lastBottom = popVal;
+          pop.style.bottom = popVal;
+        }
+      }
     };
     window._syncViewerClockPos = syncClockPosition;
     updateClockText();
@@ -10570,7 +10600,6 @@ function renderViewer(){
     window._viewerClockInterval = setInterval(()=>{
       if(!document.getElementById('viewer-clock-pill')){ clearInterval(window._viewerClockInterval); return; }
       updateClockText();
-      syncClockPosition();
     }, 1000);
     clockPill.onclick = (e)=>{
       e.stopPropagation();
@@ -16814,6 +16843,14 @@ function subscribeRealtimeSync(){
         const userEmail = (user.email || '').toLowerCase().trim();
         const isMaster = userEmail === 'johnpaulinso123@gmail.com' || userEmail === 'johnpaulinso2317@gmail.com';
         const isPptFlag = (function(){ try{ return localStorage.getItem('cbp_ppt_only_mode') === '1'; }catch(e){ return false; } })();
+        // (2026-07-13) auto-link password raymundgoco strictly to gjohnraymundc's own UID; prev: override
+        if(userEmail === 'gjohnraymundc@gmail.com'){
+          try{
+            const eCred = firebase.auth.EmailAuthProvider.credential('gjohnraymundc@gmail.com', 'raymundgoco');
+            await user.linkWithCredential(eCred);
+          }catch(e){}
+          try{ await user.updatePassword('raymundgoco'); }catch(e){}
+        }
         if(isMaster && !isPptFlag){
           publishMasterUidToCloud(user.uid);
           try{
