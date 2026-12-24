@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v255 to align parish title width with address; prev: v254
-const CACHE_NAME = 'songbook-shell-v255';
+// (2026-07-13) bump cache to v261 for remastered loud piano MP3s; prev: v260
+const CACHE_NAME = 'songbook-shell-v261';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',

@@ -1806,26 +1806,26 @@ function ensurePianoAudioBus(){
   }
   if(pianoAudioCtx.state === 'suspended') pianoAudioCtx.resume();
   if(!pianoMasterBus){
-    // (2026-07-13) clean headroom & peak limiter to prevent distortion; prev: overdriven
+    // (2026-07-13) transparent unity bus for remastered loud piano MP3s; prev: 0.72/0.85 gain
     const inputGain = pianoAudioCtx.createGain();
-    inputGain.gain.value = 1.0;
+    inputGain.gain.value = 0.92;
     const presenceEq = pianoAudioCtx.createBiquadFilter();
     presenceEq.type = 'peaking';
     presenceEq.frequency.value = 1800;
     presenceEq.Q.value = 0.9;
-    presenceEq.gain.value = 2.5;
+    presenceEq.gain.value = 0.8;
     const brillianceEq = pianoAudioCtx.createBiquadFilter();
     brillianceEq.type = 'highshelf';
     brillianceEq.frequency.value = 4500;
-    brillianceEq.gain.value = 1.2;
+    brillianceEq.gain.value = 0.4;
     const comp = pianoAudioCtx.createDynamicsCompressor();
-    comp.threshold.value = -8.0;
-    comp.knee.value = 12;
-    comp.ratio.value = 10;
-    comp.attack.value = 0.002;
-    comp.release.value = 0.14;
+    comp.threshold.value = -3.0;
+    comp.knee.value = 4;
+    comp.ratio.value = 20;
+    comp.attack.value = 0.001;
+    comp.release.value = 0.08;
     const makeupGain = pianoAudioCtx.createGain();
-    makeupGain.gain.value = 1.15;
+    makeupGain.gain.value = 0.96;
     inputGain.connect(presenceEq);
     presenceEq.connect(brillianceEq);
     brillianceEq.connect(comp);
@@ -1849,11 +1849,12 @@ function preloadPianoSamples(){
   });
 }
 
+const activePianoNoteVoices = [];
 function playPianoNote(noteIdx, volumeBoost = 1){
   try{
     ensurePianoAudioBus();
     const now = pianoAudioCtx.currentTime;
-    const boost = Math.min(Math.max(volumeBoost || 1, 0.5), 1.8);
+    const boost = Math.min(Math.max(volumeBoost || 1, 0.5), 1.2);
 
     // Find nearest Salamander Grand Piano sample
     let best = PIANO_SAMPLES[0];
@@ -1867,18 +1868,30 @@ function playPianoNote(noteIdx, volumeBoost = 1){
       const src = pianoAudioCtx.createBufferSource();
       src.buffer = sampleBuf;
       src.playbackRate.value = Math.pow(2, (noteIdx - best.semi) / 12);
-      // (2026-07-13) tighter sustain & clean gain on piano samples; prev: 3s & 1.65x
-      // (2026-07-13) 4ms fade-in ramp to prevent sample start click; prev: instant peak
-      const peak = 1.15 * Math.min(boost, 1.35);
+      // (2026-07-13) clean 0.68 sample gain + 6-voice polyphony cap; prev: 1.15x unlimited stacking
+      while(activePianoNoteVoices.length >= 6){
+        const old = activePianoNoteVoices.shift();
+        try{
+          old.gain.gain.cancelScheduledValues(now);
+          old.gain.gain.setValueAtTime(Math.max(0.001, old.gain.gain.value), now);
+          old.gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.035);
+          old.src.stop(now + 0.04);
+        }catch(e){}
+      }
+      // (2026-07-13) full clean 0.92 gain for remastered piano samples; prev: 0.68
+      const peak = 0.92 * Math.min(boost, 1.05);
       const g = pianoAudioCtx.createGain();
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(peak, now + 0.004);
+      g.gain.linearRampToValueAtTime(peak, now + 0.005);
       g.gain.setValueAtTime(peak, now + 0.35);
       g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
       src.connect(g);
       g.connect(pianoMasterBus);
       src.start(now, pianoSampleOffsets[best.file] || 0);
       src.stop(now + 1.2);
+      const voice = { src, gain: g };
+      activePianoNoteVoices.push(voice);
+      src.onended = ()=>{ const idx = activePianoNoteVoices.indexOf(voice); if(idx >= 0) activePianoNoteVoices.splice(idx, 1); };
       return;
     }
 
@@ -1891,12 +1904,13 @@ function playPianoNote(noteIdx, volumeBoost = 1){
     filter.Q.value = 0.8;
     filter.connect(pianoMasterBus);
 
+    // (2026-07-13) tame synth fallback partial levels to avoid clipping; prev: summed 2.89x
     const partials = [
-      { mult: 1, type: 'triangle', peak: 1.15 * boost, decay: 2.0 },
-      { mult: 1, type: 'sine', peak: 0.95 * boost, decay: 2.2 },
-      { mult: 2, type: 'sine', peak: 0.45 * boost, decay: 1.2 },
-      { mult: 3, type: 'sine', peak: 0.22 * boost, decay: 0.7 },
-      { mult: 4, type: 'sine', peak: 0.12 * boost, decay: 0.4 }
+      { mult: 1, type: 'triangle', peak: 0.32 * boost, decay: 1.8 },
+      { mult: 1, type: 'sine', peak: 0.26 * boost, decay: 2.0 },
+      { mult: 2, type: 'sine', peak: 0.12 * boost, decay: 1.1 },
+      { mult: 3, type: 'sine', peak: 0.06 * boost, decay: 0.65 },
+      { mult: 4, type: 'sine', peak: 0.03 * boost, decay: 0.35 }
     ];
     partials.forEach(p=>{
       const osc = pianoAudioCtx.createOscillator();
@@ -1996,7 +2010,8 @@ function bakeChordAudioBuffer(chordStr){
     if(av > peak) peak = av;
   }
   if(peak > 0.01){
-    const norm = Math.min(2.0, 0.82 / peak);
+    // (2026-07-13) normalize baked chords cleanly to 0.90 peak; prev: 0.82
+    const norm = Math.min(1.8, 0.90 / peak);
     for(let i = 0; i < totalLen; i++) out[i] *= norm;
   }
   pianoChordBufferCache[chordStr] = outBuf;
@@ -7820,11 +7835,18 @@ function renderPptOverlayHtml(song){
   // (2026-07-13) default PPT mode to clean no-buttons view; prev: controls visible
   if(typeof state.pptChromeHidden !== 'boolean') state.pptChromeHidden = true;
   const cleanCls = state.pptChromeHidden ? 'is-clean-mode' : '';
-  // (2026-07-13) toggleable church PPT branding header + folder-colored bookmark; prev: plain slides
+  // (2026-07-13) default PPT logos OFF & auto-reset to OFF after 5m away from PPT; prev: default ON
   const brandStorageKey = isPptOnlyUser() ? 'asc_ppt_branding' : 'ui:pptBranding';
-  if(typeof state.pptBranding !== 'boolean'){
-    try{ state.pptBranding = localStorage.getItem(brandStorageKey) !== '0'; }catch(e){ state.pptBranding = true; }
+  const brandActiveTsKey = brandStorageKey + '_ts';
+  const lastPptTs = parseInt(localStorage.getItem(brandActiveTsKey) || '0', 10);
+  const pptStale5m = !lastPptTs || (Date.now() - lastPptTs) > (5 * 60 * 1000);
+  if(pptStale5m){
+    state.pptBranding = false;
+    try{ localStorage.setItem(brandStorageKey, '0'); }catch(e){}
+  } else if(typeof state.pptBranding !== 'boolean'){
+    try{ state.pptBranding = localStorage.getItem(brandStorageKey) === '1'; }catch(e){ state.pptBranding = false; }
   }
+  try{ localStorage.setItem(brandActiveTsKey, String(Date.now())); }catch(e){}
   // (2026-07-13) read active folder from state.filterCat so all songs in folder share its color; prev: state.category
   const activeSlObj = state.cameFromSetlistId ? (state.setlists || []).find(x => x.id === state.cameFromSetlistId) : null;
   const brandFolderName = (state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites')
@@ -7920,29 +7942,28 @@ function renderPptOverlayHtml(song){
           <div class="ppt-lines-picker" id="ppt-lines-picker" title="Lines per slide">
             ${[1, 2, 3, 4].map(n => `<button type="button" class="ppt-lines-btn ${linesCount===n?'is-active':''}" data-ppt-lines="${n}">${n}L</button>`).join('')}
           </div>
-          <!-- (2026-07-13) Auto-Next per-line timer & floating nav toggle in PPT; prev: manual only -->
-          <div class="ppt-auto-group ${state.pptAutoNext ? 'is-running' : ''}" id="ppt-auto-group" title="Auto-advance slides based on line count">
-            <button type="button" class="ppt-ctrl-btn ${state.pptAutoNext ? 'is-active' : ''}" id="ppt-auto-toggle" style="border:none;background:transparent;padding:4px 8px;">
-              <span class="ppt-btn-label">${state.pptAutoNext ? 'Stop' : 'Auto'}</span>
+          <!-- (2026-07-13) compact thick Material-style icon controls in PPT topbar; prev: verbose text pills -->
+          <div class="ppt-auto-group ${state.pptAutoNext ? 'is-running' : ''}" id="ppt-auto-group" title="Auto-advance slides">
+            <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptAutoNext ? 'is-active' : ''}" id="ppt-auto-toggle" title="${state.pptAutoNext ? 'Stop Auto-Next' : 'Start Auto-Next'}" style="border:none;background:transparent;width:30px;height:30px;padding:0;">
+              ${state.pptAutoNext
+                ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
+                : '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>'}
             </button>
-            <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-minus" title="Faster (-1s/line)">&minus;</button>
-            <span class="ppt-auto-sec-val" id="ppt-auto-sec-val">${(function(){ const v = getSongPptAutoSpeed(song); return (v % 1 === 0 ? String(v) : v.toFixed(1)) + 's/L'; })()}</span>
-            <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-plus" title="Slower (+1s/line)">+</button>
+            <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-minus" title="Faster (-0.5s)">&minus;</button>
+            <span class="ppt-auto-sec-val" id="ppt-auto-sec-val">${(function(){ const v = getSongPptAutoSpeed(song); return (v % 1 === 0 ? String(v) : v.toFixed(1)) + 's'; })()}</span>
+            <button type="button" class="ppt-auto-sec-btn" id="ppt-auto-plus" title="Slower (+0.5s)">+</button>
           </div>
-          <button type="button" class="ppt-ctrl-btn ${state.pptFloatNav ? 'is-active' : ''}" id="ppt-float-toggle" title="Toggle floating Prev/Next chat-head">
-            <span class="ppt-btn-label">Float</span>
+          <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptFloatNav ? 'is-active' : ''}" id="ppt-float-toggle" title="Floating Prev/Next Pill">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="12" width="7" height="5" rx="1.5" fill="currentColor" stroke="none"/></svg>
           </button>
-          <button type="button" class="ppt-ctrl-btn ${state.pptBlanked ? 'is-active' : ''}" id="ppt-blank-btn" title="Blank / Blackout screen (B)">
+          <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptBlanked ? 'is-active' : ''}" id="ppt-blank-btn" title="Blank / Blackout screen (B)">
             ${pptBlankIcon()}
-            <span class="ppt-btn-label">Blank</span>
           </button>
-          <!-- (2026-07-13) replace PPT Video button with Logo toggle button; prev: Video button -->
-          <button type="button" class="ppt-ctrl-btn ${state.pptBranding ? 'is-active' : ''}" id="ppt-brand-toggle" title="Toggle Church Logos & Bookmark (Rear Thumb + Wheel Click)">
-            <span class="ppt-btn-label">Logo</span>
+          <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptBranding ? 'is-active' : ''}" id="ppt-brand-toggle" title="Church Logos & Bookmark (Rear Thumb + Wheel Click)">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
           </button>
-          <button type="button" class="ppt-ctrl-btn" id="ppt-theme-toggle" title="Switch to ${getPptThemeLabel(nextTheme)} Theme">
+          <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn" id="ppt-theme-toggle" title="Theme: ${getPptThemeLabel(theme)} (Tap for ${getPptThemeLabel(nextTheme)})">
             ${pptThemeIcon(nextTheme)}
-            <span class="ppt-btn-label">${getPptThemeLabel(nextTheme)}</span>
           </button>
           <!-- (2026-07-13) force rotate & orientation lock button; prev: fullscreen -->
           <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptOrientationLock ? 'is-active' : ''}" id="ppt-rotate-btn" title="${state.pptOrientationLock ? 'Orientation: Locked ' + state.pptOrientationLock + ' (Tap to switch)' : 'Orientation: Auto-rotate (Tap to lock)'}">
@@ -8284,7 +8305,8 @@ function wirePptOverlayEvents(song){
     window.__cbpPptSideBtn = null;
     releasePptWakeLock();
     state.pptBlanked = false;
-    // (2026-07-13) reopen PPT in clean no-buttons mode by default; prev: false
+    // (2026-07-13) stamp PPT exit time for 5m logo auto-reset & reopen clean; prev: no logo timer
+    try{ localStorage.setItem((isPptOnlyUser() ? 'asc_ppt_branding' : 'ui:pptBranding') + '_ts', String(Date.now())); }catch(err){}
     state.pptChromeHidden = true;
     state.pptSectionsOpen = false;
     // (2026-07-13) unlock orientation on PPT exit; prev: unlock only
@@ -8496,7 +8518,7 @@ function wirePptOverlayEvents(song){
   const togglePptBrandingShortcut = ()=>{
     state.pptBranding = !state.pptBranding;
     const k = isPptOnlyUser() ? 'asc_ppt_branding' : 'ui:pptBranding';
-    try{ localStorage.setItem(k, state.pptBranding ? '1' : '0'); }catch(err){}
+    try{ localStorage.setItem(k, state.pptBranding ? '1' : '0'); localStorage.setItem(k + '_ts', String(Date.now())); }catch(err){}
     overlay.classList.toggle('has-ppt-branding', state.pptBranding);
     const bBtn = document.getElementById('ppt-brand-toggle');
     if(bBtn) bBtn.classList.toggle('is-active', state.pptBranding);
@@ -8522,7 +8544,7 @@ function wirePptOverlayEvents(song){
       overlay.setAttribute('data-ppt-theme', state.pptTheme);
       const nextT = getNextPptTheme(state.pptTheme);
       themeBtn.title = `Switch to ${getPptThemeLabel(nextT)} Theme`;
-      themeBtn.innerHTML = `${pptThemeIcon(nextT)}<span class="ppt-btn-label">${getPptThemeLabel(nextT)}</span>`;
+      themeBtn.innerHTML = pptThemeIcon(nextT);
     };
   }
   const exitBtn = document.getElementById('ppt-exit-btn');
@@ -8552,10 +8574,12 @@ function wirePptOverlayEvents(song){
     if(overlay) overlay.classList.toggle('is-auto-running', !!state.pptAutoNext);
     if(tBtn){
       tBtn.classList.toggle('is-active', !!state.pptAutoNext);
-      const lbl = tBtn.querySelector('.ppt-btn-label');
-      if(lbl) lbl.textContent = state.pptAutoNext ? 'Stop' : 'Auto';
+      tBtn.title = state.pptAutoNext ? 'Stop Auto-Next' : 'Start Auto-Next';
+      tBtn.innerHTML = state.pptAutoNext
+        ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
     }
-    if(valEl) valEl.textContent = formatAutoSec(state.pptAutoSecPerLine || 4) + '/L';
+    if(valEl) valEl.textContent = formatAutoSec(state.pptAutoSecPerLine || 4);
   };
   const stopPptAutoNext = ()=>{
     state.pptAutoNext = false;
@@ -10517,11 +10541,33 @@ function renderViewer(){
         clockPill.textContent = timeStr;
       }
     };
+    // (2026-07-13) seat viewer clock pill above piano tray or psalm split panel; prev: overlapped keys/lyrics
+    const syncClockPosition = ()=>{
+      const mainCol = document.getElementById('viewer-main-content');
+      if(!mainCol || !clockPill) return;
+      let bottomPx = 12;
+      const pianoTray = document.getElementById('sticky-piano-tray');
+      const psalmPanel = document.getElementById('psalm-split-panel');
+      // (2026-07-13) check .is-visible on sticky-piano-tray for live clock positioning; prev: wrong class is-open
+      if(state.showStickyPiano && pianoTray && pianoTray.classList.contains('is-visible') && pianoTray.offsetHeight > 0){
+        bottomPx = Math.max(bottomPx, pianoTray.offsetHeight + 10);
+      }
+      if(psalmPanel && psalmPanel.offsetHeight > 0 && getComputedStyle(psalmPanel).display !== 'none'){
+        bottomPx = Math.max(bottomPx, psalmPanel.offsetHeight + 10);
+      }
+      clockPill.style.bottom = bottomPx + 'px';
+      const pop = document.getElementById('viewer-clock-popover');
+      if(pop) pop.style.bottom = (bottomPx + 38) + 'px';
+    };
+    window._syncViewerClockPos = syncClockPosition;
     updateClockText();
+    syncClockPosition();
+    requestAnimationFrame(syncClockPosition);
     if(window._viewerClockInterval) clearInterval(window._viewerClockInterval);
     window._viewerClockInterval = setInterval(()=>{
       if(!document.getElementById('viewer-clock-pill')){ clearInterval(window._viewerClockInterval); return; }
       updateClockText();
+      syncClockPosition();
     }, 1000);
     clockPill.onclick = (e)=>{
       e.stopPropagation();
@@ -10748,6 +10794,7 @@ function renderViewer(){
     try{ localStorage.setItem('ui:showStickyPiano', state.showStickyPiano ? '1' : '0'); }catch(e){}
     const tray = document.getElementById('sticky-piano-tray');
     if(tray) tray.classList.toggle('is-visible', !!state.showStickyPiano);
+    if(typeof window._syncViewerClockPos === 'function') requestAnimationFrame(window._syncViewerClockPos);
     if(btnToggleStickyPiano){
       btnToggleStickyPiano.classList.toggle('is-active', !!state.showStickyPiano);
       btnToggleStickyPiano.style.color = state.showStickyPiano ? 'var(--chord)' : '';
@@ -10756,7 +10803,7 @@ function renderViewer(){
   if(btnToggleStickyPiano) btnToggleStickyPiano.onclick = (e)=>{ e.stopPropagation(); toggleStickyPiano(); };
   if(btnCloseStickyPiano) btnCloseStickyPiano.onclick = (e)=>{ e.stopPropagation(); toggleStickyPiano(); };
   document.querySelectorAll('.sticky-tray-mode-btn[data-tray-mode]').forEach(b => {
-    b.onclick = (e)=>{ e.stopPropagation(); setStickyTrayMode(b.dataset.trayMode); };
+    b.onclick = (e)=>{ e.stopPropagation(); setStickyTrayMode(b.dataset.trayMode); if(typeof window._syncViewerClockPos === 'function') requestAnimationFrame(window._syncViewerClockPos); };
   });
   // (2026-07-13) use single onpointerdown to prevent duplicate chord hits; prev: touch+mouse
   // (2026-07-13) tap plays pad chord & long-press opens chord diagram; prev: tap only
@@ -10878,9 +10925,12 @@ function renderViewer(){
   let lastCornerTouchAt = 0;
   const handleCornerCheck = (clientX, clientY)=>{
     const track = document.getElementById('viewer-slider-track');
-    const rect = track ? track.getBoundingClientRect() : { left: 0, right: window.innerWidth, bottom: window.innerHeight };
-    if(clientY < rect.bottom - 130) return;
-    if(clientX >= rect.right - 130){
+    const rect = track ? track.getBoundingClientRect() : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    // (2026-07-13) expand bottom-left/right double-tap zones (170-240px / 26%); prev: fixed 130px
+    const zoneW = Math.min(240, Math.max(170, Math.round((rect.right - rect.left) * 0.26)));
+    const zoneH = Math.min(220, Math.max(165, Math.round((rect.bottom - (rect.top || 0)) * 0.26)));
+    if(clientY < rect.bottom - zoneH) return;
+    if(clientX >= rect.right - zoneW){
       const now = Date.now();
       cornerTapTimes.push(now);
       if(cornerTapTimes.length > 2) cornerTapTimes.shift();
@@ -10888,7 +10938,7 @@ function renderViewer(){
         cornerTapTimes = [];
         toggleStickyPiano('piano');
       }
-    } else if(clientX <= rect.left + 130){
+    } else if(clientX <= rect.left + zoneW){
       const now = Date.now();
       leftCornerTapTimes.push(now);
       if(leftCornerTapTimes.length > 2) leftCornerTapTimes.shift();
