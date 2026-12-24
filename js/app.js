@@ -2574,6 +2574,22 @@ function normalizeSong(song){
     song.artist = detectedArtist;
     song._artistMigrated = true;
   }
+  // (2026-07-13) strip chords, keys & piano cues in memory for allseasonschoir; prev: raw song
+  if(isPptOnlyUser()){
+    if(song.body){
+      song.body = String(song.body).split('\n').filter(ln => {
+        const c = classifyLine(ln);
+        return c !== 'chords' && c !== 'melody' && c !== 'bracket';
+      }).map(ln => ln.replace(/\[(?:[A-G](?:#|b)?(?:maj|min|m|dim|aug|sus|add)?[0-9]*(?:\/[A-G](?:#|b)?)?)\]/g, '')).join('\n');
+    }
+    song.key = '';
+    song.capo = 0;
+    song.transposeOffset = 0;
+    song.style = '';
+    song.instrument = '';
+    song.introMelody = '';
+    song.customCue = '';
+  }
   return song;
 }
 
@@ -6281,10 +6297,12 @@ function openViewer(id, fromSetlistId, preferredMassPart){
   if(preferredMassPart) state.selectedViewerMassPart = preferredMassPart;
   state.view = 'viewer';
   state.hideCueCard = false;
-  // (2026-07-13) open songs directly in PPT mode for allseasonschoir account; prev: chords view
+  // (2026-07-13) open allseasonschoir in lyrics-only mode (PPT optional, no chords); prev: forced PPT
   if(isPptOnlyUser()){
-    state.pptKeepOpenOnSwitch = true;
-    state.viewerDisplayMode = 'ppt';
+    state.showStickyPiano = false;
+    if(!(state.pptKeepOpenOnSwitch && state.viewerDisplayMode === 'ppt')){
+      state.viewerDisplayMode = 'lyrics';
+    }
   }
   stopMetronome();
   autoscrollFloatPos = (state.songScrollPositions && state.songScrollPositions[id]) ? state.songScrollPositions[id] : 0;
@@ -6381,6 +6399,8 @@ function renderChordPlayerPadsHtml(song){
   return chords.map(ch => `<button type="button" class="chord-player-pad" data-chord-pad="${escapeHtml(ch)}">${escapeHtml(ch)}</button>`).join('');
 }
 function renderStickyPianoHtml(song){
+  // (2026-07-13) block chord/piano tray completely for allseasonschoir members; prev: rendered
+  if(isPptOnlyUser()) return '';
   const preferFlat = getCueAccidentalsPref() === 'flats';
   const whiteKeys = [
     { idx: -3, label: 'A3', name: 'A' },
@@ -7046,8 +7066,9 @@ function renderSongSheetContent(s, isPeek){
   const flagPill = flag ? `<span class="song-flag-pill" style="background-color:${flag.color};"></span>` : '';
   const isLit = !!(s && s.id && String(s.id).startsWith('lit-'));
   const isMisalRomano = isLit || /misal\s*romano/i.test(s.artist || '') || /misal\s*romano/i.test(s.title || '') || (s.categories || []).some(c => /misal\s*romano/i.test(c));
-  // (2026-07-13) lyrics mode hides chords and chord lines; prev: always chords
-  const isLyricsMode = !isPeek && state.viewerDisplayMode === 'lyrics';
+  // (2026-07-13) force lyrics-only for allseasonschoir including peeks; prev: non-peek only
+  const isMemberLyricsOnly = isPptOnlyUser();
+  const isLyricsMode = isMemberLyricsOnly || (!isPeek && state.viewerDisplayMode === 'lyrics');
   // (2026-07-13) compact dialogue cue rendering; prev: pre-wrap newlines
   const rawLines = (body||'').split('\n');
   const renderedLines = [];
@@ -7194,16 +7215,17 @@ function renderSongSheetContent(s, isPeek){
       </div>
       <div class="chart-artist">${escapeHtml(getEffectiveSongArtist(s)||s.artist||'')}</div>
       <div class="chart-meta-inline">
+        ${isMemberLyricsOnly ? '' : `
         <span>Key <b>${escapeHtml(transposeKeyLabel(effKey, offset)||'—')}</b></span>
         <span>Capo <b>${s.capo||0}</b></span>
         <span>Tempo <b>${s.tempo||'—'}</b> BPM</span>
         <span>Time <b>${escapeHtml(s.timeSig||'4/4')}</b></span>
         <span>Style <b>${escapeHtml(s.style||'—')}</b></span>
-        <span>Instr. <b>${escapeHtml(s.instrument||'—')}</b></span>
+        <span>Instr. <b>${escapeHtml(s.instrument||'—')}</b></span>`}
         ${renderSongPracticePillsHtml(s)}
       </div>
     `}
-    ${renderIntroMelodySection(s.introMelody, s.introMelodyCollapsed, s.id)}
+    ${isMemberLyricsOnly ? '' : renderIntroMelodySection(s.introMelody, s.introMelodyCollapsed, s.id)}
     <div class="chart-body" ${isPeek ? '' : 'id="chart-body"'}>${lines}</div>
     ${renderMassPartFooterCue(s)}
   `;
@@ -8371,11 +8393,11 @@ function wirePptOverlayEvents(song){
       window._pptInactivityCleanup();
       window._pptInactivityCleanup = null;
     }
-    // (2026-07-13) exit PPT directly back to song list for PPT-only account; prev: chords view
+    // (2026-07-13) exit PPT to lyrics-only viewer for allseasonschoir; prev: exited to list
     if(isPptOnlyUser()){
-      state.viewerDisplayMode = 'chords';
-      state.view = 'list';
-      renderListView();
+      state.viewerDisplayMode = 'lyrics';
+      state.showStickyPiano = false;
+      renderViewer();
       return;
     }
     state.viewerDisplayMode = state.pptReturnMode || 'chords';
@@ -10819,6 +10841,8 @@ function renderViewer(){
     syncStickyTrayPanels();
   };
   const toggleStickyPiano = (targetMode)=>{
+    // (2026-07-13) disable chord/piano tray toggle for allseasonschoir; prev: allowed
+    if(isPptOnlyUser()){ state.showStickyPiano = false; return; }
     if(targetMode && state.showStickyPiano && state.stickyTrayMode !== targetMode){
       setStickyTrayMode(targetMode);
       return;
@@ -14698,21 +14722,23 @@ function modalHtml(){
           <div style="display:flex;align-items:center;margin-bottom:12px;padding-right:26px;">
             <h3 style="margin:0;font-size:18px;font-weight:800;letter-spacing:-0.2px;">Adjustments</h3>
           </div>
+          <!-- (2026-07-13) hide admin/chords/transpose in adjustments for allseasonschoir; prev: shown -->
+          ${isPptOnlyUser() ? '' : `
           <div style="display:flex;gap:10px;margin-bottom:14px;">
             <button class="btn btn-secondary" id="adj-edit" style="flex:1;min-height:40px;font-size:13px;font-weight:700;">Edit Details</button>
             ${isUndeletableDialogue(song) ? '' : `
               <button class="btn btn-danger" id="adj-delete" style="flex:1;min-height:40px;font-size:13px;font-weight:700;">Delete Song</button>
             `}
-          </div>
-          <!-- (2026-07-13) add Chords/Lyrics/PPT mode toggle in adjustments; prev: none -->
+          </div>`}
           <div class="field" style="margin-bottom:12px;">
             <label style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--text-dim);text-transform:uppercase;margin-bottom:6px;display:block;">Display Mode</label>
             <div class="display-mode-segmented" id="adj-display-mode-group">
-              <button type="button" class="display-mode-btn ${state.viewerDisplayMode==='chords'?'is-active':''}" id="adj-mode-chords" data-mode="chords">Chords</button>
+              ${isPptOnlyUser() ? '' : `<button type="button" class="display-mode-btn ${state.viewerDisplayMode==='chords'?'is-active':''}" id="adj-mode-chords" data-mode="chords">Chords</button>`}
               <button type="button" class="display-mode-btn ${state.viewerDisplayMode==='lyrics'?'is-active':''}" id="adj-mode-lyrics" data-mode="lyrics">Lyrics</button>
               <button type="button" class="display-mode-btn ${state.viewerDisplayMode==='ppt'?'is-active':''}" id="adj-mode-ppt" data-mode="ppt">PPT</button>
             </div>
           </div>
+          ${isPptOnlyUser() ? '' : `
           <div class="field" style="margin-bottom:12px;">
             <label style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--text-dim);text-transform:uppercase;margin-bottom:6px;display:block;">Metronome (${song.tempo||90} BPM)</label>
             <div style="display:flex;align-items:center;gap:10px;">
@@ -14731,7 +14757,7 @@ function modalHtml(){
               <button class="toolbtn" style="flex:1;min-height:38px;font-size:13px;font-weight:700;" id="adj-reset">Reset</button>
               <button class="toolbtn" style="flex:1;min-height:38px;font-size:16px;font-weight:700;" id="adj-up">+</button>
             </div>
-          </div>
+          </div>`}
           <div class="field" style="margin-bottom:12px;">
             <label style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--text-dim);text-transform:uppercase;margin-bottom:6px;display:block;">Text size (${getActiveViewerFontSize(song)}px)</label>
             <div style="display:flex;gap:8px;">
@@ -16057,7 +16083,7 @@ function wireModal(){
     renderViewer();
   };
   const adjEdit = document.getElementById('adj-edit');
-  if(adjEdit) adjEdit.onclick = ()=>{
+  if(adjEdit) adjEdit.onclick = ()=>{ if(isPptOnlyUser()) return;
     const id = state.modal?.id || state.currentId;
     closeActiveModal();
     openEditor(id);
@@ -16065,7 +16091,7 @@ function wireModal(){
   // (2026-07-13) wire delete song from adjustments modal; prev: none
   const adjDelete = document.getElementById('adj-delete');
   if(adjDelete){
-    adjDelete.onclick = ()=>{
+    adjDelete.onclick = ()=>{ if(isPptOnlyUser()) return;
       const song = getAdjSong();
       if(!song) return;
       if(isUndeletableDialogue(song)){
@@ -16099,7 +16125,8 @@ function wireModal(){
     adjModeGroup.querySelectorAll('.display-mode-btn').forEach(btn => {
       btn.onclick = (e)=>{
         e.preventDefault();
-        const mode = btn.dataset.mode;
+        // (2026-07-13) block chords display mode for allseasonschoir members; prev: allowed
+        const mode = (isPptOnlyUser() && btn.dataset.mode === 'chords') ? 'lyrics' : btn.dataset.mode;
         const song = getAdjSong();
         if(!song || !mode) return;
         if(mode === 'ppt'){

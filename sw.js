@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v267 to stop clock pill jumping during autoscroll; prev: v266
-const CACHE_NAME = 'songbook-shell-v267';
+// (2026-07-13) bump cache to v268 for allseasonschoir lyrics-only & chord lockdown; prev: v267
+const CACHE_NAME = 'songbook-shell-v268';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',

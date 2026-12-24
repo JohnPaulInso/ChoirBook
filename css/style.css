@@ -2688,7 +2688,19 @@ body.is-ppt-only-account [data-goto-folders],
 body.is-ppt-only-account [data-goto-setlists],
 body.is-ppt-only-account #menu-sort-folders,
 body.is-ppt-only-account #menu-import,
-body.is-ppt-only-account #menu-export {
+body.is-ppt-only-account #menu-export,
+body.is-ppt-only-account #btn-toggle-sticky-piano,
+body.is-ppt-only-account #sticky-piano-tray,
+body.is-ppt-only-account .mass-cue-card,
+body.is-ppt-only-account .cue-piano-finder,
+body.is-ppt-only-account .intro-melody-box,
+body.is-ppt-only-account .staff-play-btn,
+body.is-ppt-only-account .chord,
+body.is-ppt-only-account .chord-line,
+body.is-ppt-only-account .chord-token,
+body.is-ppt-only-account #adj-edit,
+body.is-ppt-only-account #adj-delete,
+body.is-ppt-only-account #adj-mode-chords {
   display: none !important;
 }
 
