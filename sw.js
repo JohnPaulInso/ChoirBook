@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v261 for remastered loud piano MP3s; prev: v260
-const CACHE_NAME = 'songbook-shell-v261';
+// (2026-07-13) bump cache to v264 for -7.3 LUFS loud piano MP3s v4; prev: v263
+const CACHE_NAME = 'songbook-shell-v264';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
@@ -21,20 +21,20 @@ const SHELL_FILES = [
   './MASS%20SONGS%20BOGO%20-%20JPI.gsma',
   './MISA%20DE%20GALLO%20BOGO%20CEBU%20-%20JPI.gsma',
   './PERSONAL%20SONGS%20-%20JPI.gsma',
-  './audio/piano/A2.mp3',
-  './audio/piano/A3.mp3',
-  './audio/piano/A4.mp3',
-  './audio/piano/A5.mp3',
-  './audio/piano/C3.mp3',
-  './audio/piano/C4.mp3',
-  './audio/piano/C5.mp3',
-  './audio/piano/C6.mp3',
-  './audio/piano/Ds3.mp3',
-  './audio/piano/Ds4.mp3',
-  './audio/piano/Ds5.mp3',
-  './audio/piano/Fs3.mp3',
-  './audio/piano/Fs4.mp3',
-  './audio/piano/Fs5.mp3'
+  './audio/piano/A2.mp3?v=4',
+  './audio/piano/A3.mp3?v=4',
+  './audio/piano/A4.mp3?v=4',
+  './audio/piano/A5.mp3?v=4',
+  './audio/piano/C3.mp3?v=4',
+  './audio/piano/C4.mp3?v=4',
+  './audio/piano/C5.mp3?v=4',
+  './audio/piano/C6.mp3?v=4',
+  './audio/piano/Ds3.mp3?v=4',
+  './audio/piano/Ds4.mp3?v=4',
+  './audio/piano/Ds5.mp3?v=4',
+  './audio/piano/Fs3.mp3?v=4',
+  './audio/piano/Fs4.mp3?v=4',
+  './audio/piano/Fs5.mp3?v=4'
 ];
 
 self.addEventListener('install', (event) => {

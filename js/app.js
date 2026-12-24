@@ -1806,26 +1806,26 @@ function ensurePianoAudioBus(){
   }
   if(pianoAudioCtx.state === 'suspended') pianoAudioCtx.resume();
   if(!pianoMasterBus){
-    // (2026-07-13) transparent unity bus for remastered loud piano MP3s; prev: 0.72/0.85 gain
+    // (2026-07-13) full unity piano bus with -1.5dB safety limiter for loud MP3s; prev: 0.92/0.96
     const inputGain = pianoAudioCtx.createGain();
-    inputGain.gain.value = 0.92;
+    inputGain.gain.value = 1.0;
     const presenceEq = pianoAudioCtx.createBiquadFilter();
     presenceEq.type = 'peaking';
     presenceEq.frequency.value = 1800;
     presenceEq.Q.value = 0.9;
-    presenceEq.gain.value = 0.8;
+    presenceEq.gain.value = 0.6;
     const brillianceEq = pianoAudioCtx.createBiquadFilter();
     brillianceEq.type = 'highshelf';
     brillianceEq.frequency.value = 4500;
-    brillianceEq.gain.value = 0.4;
+    brillianceEq.gain.value = 0.3;
     const comp = pianoAudioCtx.createDynamicsCompressor();
-    comp.threshold.value = -3.0;
-    comp.knee.value = 4;
+    comp.threshold.value = -1.5;
+    comp.knee.value = 3;
     comp.ratio.value = 20;
     comp.attack.value = 0.001;
-    comp.release.value = 0.08;
+    comp.release.value = 0.07;
     const makeupGain = pianoAudioCtx.createGain();
-    makeupGain.gain.value = 0.96;
+    makeupGain.gain.value = 0.99;
     inputGain.connect(presenceEq);
     presenceEq.connect(brillianceEq);
     brillianceEq.connect(comp);
@@ -1841,7 +1841,8 @@ function preloadPianoSamples(){
   pianoSamplesPreloadStarted = true;
   const ctx = pianoAudioCtx;
   PIANO_SAMPLES.forEach(s => {
-    fetch(`./audio/piano/${s.file}.mp3`)
+    // (2026-07-13) cache-bust -7.3 LUFS loud piano MP3s with v=4; prev: v=3
+    fetch(`./audio/piano/${s.file}.mp3?v=4`)
       .then(r => r.ok ? r.arrayBuffer() : null)
       .then(buf => buf ? ctx.decodeAudioData(buf) : null)
       .then(decoded => { if(decoded){ pianoSampleBuffers[s.file] = decoded; pianoSampleOffsets[s.file] = findAudioStartOffset(decoded); Object.keys(pianoChordBufferCache).forEach(k => delete pianoChordBufferCache[k]); } })
@@ -1878,8 +1879,8 @@ function playPianoNote(noteIdx, volumeBoost = 1){
           old.src.stop(now + 0.04);
         }catch(e){}
       }
-      // (2026-07-13) full clean 0.92 gain for remastered piano samples; prev: 0.68
-      const peak = 0.92 * Math.min(boost, 1.05);
+      // (2026-07-13) full 1.0 unity gain for loud remastered piano notes; prev: 0.92
+      const peak = 1.0 * Math.min(boost, 1.05);
       const g = pianoAudioCtx.createGain();
       g.gain.setValueAtTime(0.0001, now);
       g.gain.linearRampToValueAtTime(peak, now + 0.005);
@@ -2010,8 +2011,8 @@ function bakeChordAudioBuffer(chordStr){
     if(av > peak) peak = av;
   }
   if(peak > 0.01){
-    // (2026-07-13) normalize baked chords cleanly to 0.90 peak; prev: 0.82
-    const norm = Math.min(1.8, 0.90 / peak);
+    // (2026-07-13) normalize baked chords cleanly to 0.95 peak; prev: 0.90
+    const norm = Math.min(2.0, 0.95 / peak);
     for(let i = 0; i < totalLen; i++) out[i] *= norm;
   }
   pianoChordBufferCache[chordStr] = outBuf;
@@ -8513,7 +8514,8 @@ function wirePptOverlayEvents(song){
     });
   }
   const blankBtn = document.getElementById('ppt-blank-btn');
-  if(blankBtn) blankBtn.onclick = (e)=>{ e.stopPropagation(); blankBtn.blur(); toggleBlank(); };
+  // (2026-07-13) hide controls when pressing PPT blank button; prev: controls stayed visible
+  if(blankBtn) blankBtn.onclick = (e)=>{ e.stopPropagation(); blankBtn.blur(); const turningOn = !state.pptBlanked; toggleBlank(); if(turningOn && !state.pptChromeHidden) toggleCleanMode(); };
   // (2026-07-13) sync Logo topbar button & Rear thumb + Middle click toggle; prev: Video button
   const togglePptBrandingShortcut = ()=>{
     state.pptBranding = !state.pptBranding;
@@ -9239,9 +9241,10 @@ function wirePptOverlayEvents(song){
   stage.onclick = (e)=>{
     // (2026-07-13) block stage tap after thumb+click combo; prev: toggled controls/slide
     if(swipedRecently || Date.now() < pptSideComboSuppressUntil || pptBackBtnHeld || pptFwdBtnHeld) return;
-    // (2026-07-13) wake Blank cleanly without flashing top/bottom controls; prev: toggled clean mode
+    // (2026-07-13) tap on blanked stage unblanks and reveals controls; prev: kept controls hidden
     if(state.pptBlanked){
       toggleBlank();
+      if(state.pptChromeHidden) toggleCleanMode();
       return;
     }
     const rect = stage.getBoundingClientRect();
@@ -10607,7 +10610,9 @@ function renderViewer(){
           <button type="button" id="viewer-clock-hide" style="flex:1;padding:6px;border-radius:9px;background:var(--bg-elev2);border:1px solid var(--line);color:var(--text-dim);font-size:11.5px;font-weight:700;cursor:pointer;">Hide Clock</button>
         </div>`;
       const mainCol = document.getElementById('viewer-main-content');
+      // (2026-07-13) sync timer popover bottom immediately on open; prev: jumped on 1s tick
       if(mainCol) mainCol.appendChild(pop);
+      syncClockPosition();
       pop.addEventListener('click', (ev)=> ev.stopPropagation());
       pop.querySelectorAll('[data-mass-hm]').forEach(b=>{
         b.onclick = ()=>{

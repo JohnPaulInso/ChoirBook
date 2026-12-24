@@ -3268,9 +3268,7 @@ body.is-ppt-only-account #menu-export {
   flex-direction: column;
   gap: 10px;
 }
-.viewer-main-content.has-sticky-piano .viewer-clock-popover {
-  bottom: 264px;
-}
+/* (2026-07-13) remove fixed 264px popover bottom override so JS seats it dynamically; prev: jumped up */
 .viewer-clock-sec-label {
   font-size: 10px;
   font-weight: 800;
