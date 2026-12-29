@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache to v268 for allseasonschoir lyrics-only & chord lockdown; prev: v267
-const CACHE_NAME = 'songbook-shell-v268';
+// (2026-07-13) bump cache v284 for English lit-ebanghelyo/lit-preface & cue Edit nowrap; prev: v283
+const CACHE_NAME = 'songbook-shell-v284';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
@@ -14,6 +14,7 @@ const SHELL_FILES = [
   './js/app.js',
   './js/firebase-config.js',
   './manifest.json',
+  './favicon.ico',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/shrine-logo.webp',
@@ -83,7 +84,7 @@ self.addEventListener('fetch', (event) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const clone = networkResponse.clone();
-          caches.open(CACHE_NAME).theefn((cache) => cache.put(event.request, clone)).catch(() => {});
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
         }
         return networkResponse;
       }).catch(() => cachedResponse);

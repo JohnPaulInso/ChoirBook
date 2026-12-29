@@ -11,15 +11,17 @@
 <meta name="apple-mobile-web-app-title" content="Songbook">
 <title>My Songbook</title>
 <link rel="manifest" href="./manifest.json">
-<!-- (2026-07-13) bust favicon & apple-touch-icon cache for NEWER LOGO; prev: v=2 -->
-<link rel="apple-touch-icon" href="./icons/icon-192.png?v=3">
-<link rel="icon" type="image/png" href="./icons/icon-192.png?v=3">
+<!-- (2026-07-13) add root favicon.ico & icon-192 v4 for consistent localhost/web icon; prev: png only -->
+<link rel="shortcut icon" href="./favicon.ico?v=4">
+<link rel="icon" type="image/x-icon" href="./favicon.ico?v=4">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=4">
+<link rel="apple-touch-icon" href="./icons/icon-192.png?v=4">
 
 <!-- (2026-07-13) load inlined base64 offline fonts v5 incl. Roboto Condensed; prev: v4 -->
 <link rel="stylesheet" href="./css/fonts.css?v=5">
 
-<!-- (2026-07-13) bump style cache v135 for allseasonschoir lyrics-only chord lockdown; prev: v134 -->
-<link rel="stylesheet" href="./css/style.css?v=135">
+<!-- (2026-07-13) bump style cache v143 for cue header Edit button nowrap; prev: v142 -->
+<link rel="stylesheet" href="./css/style.css?v=143">
 
 <!-- Firebase (compat SDK — simplest to use with no build step). Safe to load even
      before you've filled in firebase-config.js: the app just stays in local/offline
@@ -35,8 +37,8 @@
 <body>
   <!-- (2026-07-13) empty app container for instant songbook render; prev: loading div -->
   <div id="app"></div>
-  <!-- (2026-07-13) bump app v268 for allseasonschoir lyrics-only & chord lockdown; prev: v267 -->
+  <!-- (2026-07-13) bump app v284 for English lit-ebanghelyo/lit-preface & cue header; prev: v283 -->
   <script src="./js/lyrics-tools.js?v=6"></script>
-  <script src="./js/app.js?v=268"></script>
+  <script src="./js/app.js?v=284"></script>
 </body>
 </html>

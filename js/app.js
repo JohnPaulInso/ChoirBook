@@ -237,6 +237,9 @@ function isRealChordToken(tok){
   return CHORD_RE.test(clean);
 }
 function tokenLooksLikeChord(tok){
+  // (2026-07-13) recognize musical cues like (break)/(hold)/(x2) on chord lines; prev: chords/N.C. only
+  if(/^\((?:break|hold|stop|pause|mute|ring|fade|soft|slow|build|intro|outro|x\d+|\d+x)\)$/i.test(tok.trim())) return true;
+  if(/^[-|\/,.:]+$/.test(tok.trim())) return true;
   const clean = tok.replace(/^[>(<]+|[.)>'+]+$/g, '');
   return isRealChordToken(tok) || clean==='N.C.' || clean==='%' || clean==='-';
 }
@@ -286,7 +289,8 @@ function parseChordToken(token){
   const acc = m[2] || '';
   const quality = m[3] || '';
   const isMinor = quality === 'm' || quality === 'min' || quality === 'min7' || quality === 'm7' || quality === 'm6';
-  return { rootIndex: noteIndex(root, acc), isMinor, root, acc, quality };
+  // (2026-07-13) include slash bassRoot/bassAcc in parseChordToken; prev: omitted bass note
+  return { rootIndex: noteIndex(root, acc), isMinor, root, acc, quality, bassRoot: m[5] || null, bassAcc: m[6] || '' };
 }
 
 function extractChordsFromBody(body){
@@ -497,6 +501,8 @@ function isSectionDivider(title){
 
 function inferSongArtist(title, body){
   if(isSectionDivider(title)) return '';
+  // (2026-07-13) auto-detect "th mass" titles as Fr. Rudy Villanueva; prev: listed titles only
+  if(/\b(?:\d+\s*th|th)\s+mass\b/i.test(title || '')) return 'Fr. Rudy Villanueva';
   const titleParenMatch = /\(([^)]+)\)/g;
   let match;
   while((match = titleParenMatch.exec(title)) !== null){
@@ -549,7 +555,8 @@ function isMelodyNoteLine(line){
 }
 
 // (2026-07-13) support parenthesized chords & space pauses; prev: single notes
-function renderMelodyStaffLine(line){
+// (2026-07-13) transpose melody staff notes, chords & playback with song transpose; prev: fixed base pitch
+function renderMelodyStaffLine(line, transposeOffset = 0, preferFlat = false){
   const rawLine = line.replace(/^[>\s]*<>\s*/, '').replace(/^>\s*/, '');
   if(/^(?:first\s+intro|intro\s*:)/i.test(rawLine.trim())) return '';
   const prefixMatch = /^(\s*(?:first\s+notes\s*[-:]?|notes?\s*[-:]?|going\s+up\s*[-:]?)\s*)/i.exec(rawLine);
@@ -579,7 +586,10 @@ function renderMelodyStaffLine(line){
         inner = innerMatch[2];
       }
     }
-    const formattedChord = chord ? (chord.charAt(0).toUpperCase() + chord.slice(1)) : '';
+    let formattedChord = chord ? (chord.charAt(0).toUpperCase() + chord.slice(1)) : '';
+    if(formattedChord && transposeOffset){
+      formattedChord = transposeToken(formattedChord, transposeOffset, preferFlat);
+    }
     tokens.push({
       raw: m[0],
       chord: formattedChord,
@@ -615,16 +625,30 @@ function renderMelodyStaffLine(line){
       const octSign = nm[1] || '';
       const letter = nm[2];
       const acc = nm[3] || '';
-      const displayTok = letter + acc;
       const stepOffset = octSign === '-' ? -7 : (octSign === '+' ? 7 : 0);
       const semiOffset = octSign === '-' ? -12 : (octSign === '+' ? 12 : 0);
       let step = (stepMap[letter] !== undefined ? stepMap[letter] : 0) + stepOffset;
       let semi = (semiMap[letter] !== undefined ? semiMap[letter] : 0) + semiOffset;
       if(acc === '#') semi += 1;
       if(acc === 'b') semi -= 1;
+      let outLetter = letter;
+      let outAcc = acc;
+      if(transposeOffset){
+        semi += transposeOffset;
+        const pc = ((semi % 12) + 12) % 12;
+        const octNum = Math.floor(semi / 12); // 0 = C4-B4, 1 = C5-B5, -1 = C3-B3
+        const sharpSpelling = [['c',''],['c','#'],['d',''],['d','#'],['e',''],['f',''],['f','#'],['g',''],['g','#'],['a',''],['a','#'],['b','']];
+        const flatSpelling  = [['c',''],['d','b'],['d',''],['e','b'],['e',''],['f',''],['g','b'],['g',''],['a','b'],['a',''],['b','b'],['b','']];
+        const sp = (preferFlat ? flatSpelling : sharpSpelling)[pc];
+        const diatonicStep = { c: -2, d: -1, e: 0, f: 1, g: 2, a: 3, b: 4 }[sp[0]];
+        step = diatonicStep + octNum * 7;
+        outLetter = octNum >= 1 ? sp[0].toUpperCase() : sp[0];
+        outAcc = sp[1];
+      }
+      const displayTok = outLetter + outAcc;
       // (2026-07-13) center notehead on staff & ledger lines; prev: offset
       const yPx = (40 - step * 4.5) - 3.75;
-      const accSym = acc === '#' ? '&#9839;' : (acc === 'b' ? '&#9837;' : '');
+      const accSym = outAcc === '#' ? '&#9839;' : (outAcc === 'b' ? '&#9837;' : '');
       parsedNotes.push({ tok: displayTok, rawTok: cleanTok, step, semi, yPx, accSym });
     });
     if(!parsedNotes.length) return;
@@ -1870,7 +1894,7 @@ function playPianoNote(noteIdx, volumeBoost = 1){
       src.buffer = sampleBuf;
       src.playbackRate.value = Math.pow(2, (noteIdx - best.semi) / 12);
       // (2026-07-13) clean 0.68 sample gain + 6-voice polyphony cap; prev: 1.15x unlimited stacking
-      while(activePianoNoteVoices.length >= 6){
+      while(activePianoNoteVoices.length >= 10){
         const old = activePianoNoteVoices.shift();
         try{
           old.gain.gain.cancelScheduledValues(now);
@@ -1932,31 +1956,44 @@ function playPianoNote(noteIdx, volumeBoost = 1){
 let activeChordVoice = null;
 let lastChordTriggerMs = 0;
 
-function bakeChordAudioBuffer(chordStr){
-  if(!pianoAudioCtx) return null;
-  if(pianoChordBufferCache[chordStr]) return pianoChordBufferCache[chordStr];
+// (2026-07-13) shared warm voicing note generator for baked & fallback chords; prev: inline only
+function getChordVoicingNotes(chordStr){
   const parsed = parseChordToken(chordStr);
-  if(!parsed) return null;
+  if(!parsed) return [];
   const rootPc = noteIndex(parsed.root, parsed.acc);
   const intervals = QUALITY_INTERVALS[parsed.quality] !== undefined ? QUALITY_INTERVALS[parsed.quality] : QUALITY_INTERVALS[''];
   const notes = [];
+  const baseRoot = rootPc - 12; // C3 (-12) to B3 (-1)
   if(parsed.bassRoot){
     const bassPc = noteIndex(parsed.bassRoot, parsed.bassAcc || '');
-    notes.push(bassPc - 12);
+    const bassNote = bassPc >= 5 ? (bassPc - 24) : (bassPc - 12);
+    notes.push(bassNote);
+  } else if(rootPc >= 8){
+    notes.push(rootPc - 24);
   }
-  const baseRoot = rootPc >= 8 ? (rootPc - 12) : rootPc;
   intervals.forEach(iv => {
-    const n = baseRoot + iv;
+    let n = baseRoot + iv;
+    while(n > 3) n -= 12;
     if(!notes.includes(n)) notes.push(n);
   });
+  return notes;
+}
 
-  // Require all needed samples to be decoded before baking
+function bakeChordAudioBuffer(chordStr){
+  if(!pianoAudioCtx) return null;
+  if(pianoChordBufferCache[chordStr]) return pianoChordBufferCache[chordStr];
+  const notes = getChordVoicingNotes(chordStr);
+  if(!notes.length) return null;
+
+  // (2026-07-13) pick nearest decoded sample so chords bake even if one MP3 lags; prev: returned null
+  const decodedSamples = PIANO_SAMPLES.filter(sp => !!pianoSampleBuffers[sp.file]);
+  if(!decodedSamples.length) return null;
   const sources = [];
   for(const noteIdx of notes){
-    let best = PIANO_SAMPLES[0], bestDist = Math.abs(noteIdx - PIANO_SAMPLES[0].semi);
-    for(let j = 1; j < PIANO_SAMPLES.length; j++){
-      const d = Math.abs(noteIdx - PIANO_SAMPLES[j].semi);
-      if(d < bestDist){ best = PIANO_SAMPLES[j]; bestDist = d; }
+    let best = decodedSamples[0], bestDist = Math.abs(noteIdx - decodedSamples[0].semi);
+    for(let j = 1; j < decodedSamples.length; j++){
+      const d = Math.abs(noteIdx - decodedSamples[j].semi);
+      if(d < bestDist){ best = decodedSamples[j]; bestDist = d; }
     }
     const buf = pianoSampleBuffers[best.file];
     if(!buf) return null;
@@ -2059,9 +2096,15 @@ function playPianoChord(chordStr){
       activeChordVoice = { src, gain: g };
       return;
     }
-    // Fallback only if samples are still downloading
-    const parsed = parseChordToken(chordStr);
-    if(parsed) playPianoNote(noteIndex(parsed.root, parsed.acc), 0.9);
+    // (2026-07-13) play ALL chord notes in fallback instead of 1 single root note; prev: root note only
+    const fallbackNotes = getChordVoicingNotes(chordStr);
+    if(fallbackNotes.length > 0){
+      const perNoteBoost = Math.min(0.85, 1.05 / Math.sqrt(fallbackNotes.length));
+      fallbackNotes.forEach((n, idx) => {
+        if(idx === 0) playPianoNote(n, perNoteBoost);
+        else setTimeout(() => playPianoNote(n, perNoteBoost), idx * 6);
+      });
+    }
   }catch(e){}
 }
 
@@ -2271,9 +2314,140 @@ function ensureCollectInPsalmCue(cueObj){
   }
 }
 
+// (2026-07-13) English Roman Missal cues + Bisaya/English language & Homily presider helpers; prev: Bisaya only
+function getMassLang(){
+  try{ return localStorage.getItem('ui:massLang') === 'english' ? 'english' : 'bisaya'; }catch(e){ return 'bisaya'; }
+}
+function setMassLang(lang){
+  const v = lang === 'english' ? 'english' : 'bisaya';
+  try{ localStorage.setItem('ui:massLang', v); }catch(e){}
+  state.massLang = v;
+}
+function getHomilyPresider(){
+  try{
+    const v = localStorage.getItem('ui:homilyPresider');
+    return (v && v.trim()) ? v.trim() : 'Presided by Rev. Fr. ...';
+  }catch(e){ return 'Presided by Rev. Fr. ...'; }
+}
+function setHomilyPresider(val){
+  const v = String(val || '').trim() || 'Presided by Rev. Fr. ...';
+  try{ localStorage.setItem('ui:homilyPresider', v); }catch(e){}
+}
+const MASS_PART_CUES_EN = {
+  'kyrie': {
+    title: 'Introductory Rites & Kyrie',
+    cues: [
+      { id: 'kyrie-0', priest: 'In the name of the Father, and of the Son, and of the Holy Spirit.', chords: '        D     G  D', response: 'Amen.' },
+      { id: 'kyrie-1', priest: 'The grace of our Lord Jesus Christ, and the love of God, and the communion of the Holy Spirit be with you all.', chords: '        D     G      A    D', response: 'And with your spirit.' },
+      { id: 'kyrie-2', priest: 'Brethren, let us acknowledge our sins, and so prepare ourselves to celebrate the sacred mysteries.' }
+    ],
+    sing: 'Sing the Kyrie / Lord Have Mercy'
+  },
+  'gloria': {
+    title: 'Glory to God (Gloria)',
+    cues: [
+      { id: 'gloria-0', priest: 'Glory to God in the highest...' }
+    ],
+    sing: 'Sing the Gloria'
+  },
+  'responsorial psalm': {
+    title: 'Collect, First Reading & Psalm',
+    cues: [
+      { id: 'psalm-collect', priest: 'Let us pray... God, for ever and ever.', chords: '        D     G  D', response: 'Amen.' },
+      { id: 'psalm-0', priest: '(1st Reading) The Word of the Lord.', response: 'Thanks be to God.' }
+    ],
+    sing: 'Sing the Responsorial Psalm'
+  },
+  'gospel acclamation': {
+    title: 'Second Reading & Alleluia',
+    cues: [
+      { id: 'gospel-0', priest: '(2nd Reading) The Word of the Lord.', chords: '        D     G          D', response: 'Thanks be to God.' }
+    ],
+    sing: 'Sing the Alleluia / Gospel Acclamation'
+  },
+  'offertory': {
+    title: 'Preparation of the Gifts (Offertory)',
+    cues: [
+      { id: 'offertory-0', priest: 'Pray, brethren, that my sacrifice and yours may be acceptable to God, the almighty Father.' }
+    ],
+    sing: 'Sing the Offertory Song'
+  },
+  'sanctus': {
+    title: 'Holy, Holy, Holy (Sanctus)',
+    cues: [
+      { id: 'sanctus-0', priest: 'And so, with Angels and Archangels... we sing the hymn of your glory, as without end we acclaim:' }
+    ],
+    sing: 'Sing the Sanctus / Holy'
+  },
+  'memorial acclamation': {
+    title: 'Memorial Acclamation',
+    cues: [
+      { id: 'memorial-0', priest: 'The mystery of faith.' }
+    ],
+    sing: 'Sing the Memorial Acclamation'
+  },
+  'great amen': {
+    title: 'Doxology & Great Amen',
+    cues: [
+      { id: 'amen-0', priest: 'Through him, and with him, and in him, O God, almighty Father, in the unity of the Holy Spirit, all glory and honor is yours, for ever and ever.' }
+    ],
+    sing: 'Sing the Great Amen'
+  },
+  'our father': {
+    title: "The Lord's Prayer (Our Father)",
+    cues: [
+      { id: 'ourfather-0', priest: "At the Savior's command and formed by divine teaching, we dare to say:" }
+    ],
+    sing: 'Sing the Our Father',
+    doxology: {
+      priest: 'Deliver us, Lord, we pray, from every evil... as we await the blessed hope and the coming of our Savior, Jesus Christ.',
+      sing: 'Sing the Doxology (For the Kingdom)'
+    }
+  },
+  'lamb of god': {
+    title: 'Sign of Peace & Lamb of God',
+    cues: [
+      { id: 'lamb-0', priest: 'Lord Jesus Christ, who said to your Apostles: "Peace I leave you, my peace I give you..." Who live and reign for ever and ever.', chords: '        D     G  D', response: 'Amen.' },
+      { id: 'lamb-1', priest: 'The peace of the Lord be with you always.', chords: '        D     G      A    D', response: 'And with your spirit.' },
+      { id: 'lamb-2', priest: 'Let us offer each other the sign of peace.' }
+    ],
+    sing: 'Sing the Lamb of God'
+  },
+  'communion': {
+    title: 'Holy Communion',
+    cues: [
+      { id: 'comm-0', priest: 'Behold the Lamb of God, behold him who takes away the sins of the world. Blessed are those called to the supper of the Lamb.', response: 'Lord, I am not worthy that you should enter under my roof, but only say the word and my soul shall be healed.' },
+      { id: 'comm-1', priest: 'The Body of Christ.', chords: '        D     G  D', response: 'Amen.' }
+    ],
+    sing: 'Sing the Communion Song'
+  },
+  'recessional': {
+    title: 'Concluding Rites (Recessional)',
+    cues: [
+      { id: 'rec-0', priest: 'Let us pray... through Christ our Lord.', chords: '        D     G  D', response: 'Amen.' },
+      { id: 'rec-1', priest: 'The Lord be with you.', chords: '        D     G      A    D', response: 'And with your spirit.' },
+      { id: 'rec-2', priest: 'May almighty God bless you, the Father, and the Son, and the Holy Spirit.', chords: '        D     G  D', response: 'Amen.' },
+      { id: 'rec-3', priest: 'Go in peace.', chords: '        D     G          D', response: 'Thanks be to God.' }
+    ],
+    sing: 'Sing the Recessional Song'
+  },
+  'entrance': {
+    title: 'Entrance Hymn',
+    cues: [
+      { id: 'ent-0', priest: 'Bell Rings / Please all stand for the Entrance Hymn' }
+    ],
+    sing: 'Sing the Entrance Hymn'
+  }
+};
+
 function findMassPartCue(name){
   if(!name) return null;
   const key = getMassPartCueKey(name);
+  // (2026-07-13) check saved custom English cue before default MASS_PART_CUES_EN; prev: ignored edits
+  if(getMassLang() === 'english'){
+    if(state.customCues && state.customCues['en:' + key]) return state.customCues['en:' + key];
+    if(MASS_PART_CUES_EN[key]) return MASS_PART_CUES_EN[key];
+  }
   let res = null;
   if(state.customCues && state.customCues[key]) res = state.customCues[key];
   else if(MASS_PART_CUES[key]) res = MASS_PART_CUES[key];
@@ -3154,6 +3328,70 @@ Nagatoo ako sa Espiritu Santo, sa Santos ug Katoliko nga Simbahan, sa panag-ambi
   ];
 }
 
+// (2026-07-13) English Roman Missal bodies for lit-ebanghelyo & lit-preface; prev: Bisaya only
+function getLiturgicalDialogueBodyForLang(song){
+  if(!song) return '';
+  if(getMassLang() !== 'english') return song.body || '';
+  const id = String(song.id || '');
+  if(id === 'lit-ebanghelyo'){
+    return `(Gospel Acclamation / Introduction)
+➤ Priest: The Lord be with you.
+>        D     G      A    D
+♩ Response: And with your spirit.
+
+➤ Priest: A reading from the holy Gospel according to [N.].
+>        D     G        A     D
+♩ Response: Glory to you, O Lord.
+------------------------------------
+(Conclusion of the Gospel)
+➤ Priest: The Gospel of the Lord.
+>        D     G         A     D
+♩ Response: Praise to you, Lord Jesus Christ.
+------------------------------------
+(Homily)
+
+------------------------------------
+(Apostles' Creed)
+♩ Response: I believe in God, the Father almighty, Creator of heaven and earth,
+
+and in Jesus Christ, his only Son, our Lord, who was conceived by the Holy Spirit, born of the Virgin Mary, suffered under Pontius Pilate, was crucified, died and was buried; he descended into hell; on the third day he rose again from the dead; he ascended into heaven, and is seated at the right hand of God the Father almighty; from there he will come to judge the living and the dead.
+
+I believe in the Holy Spirit, the holy catholic Church, the communion of saints, the forgiveness of sins, the resurrection of the body, and life everlasting. Amen.
+------------------------------------
+(Prayers of the Faithful)
+➤ Priest/Reader: Let us pray to the Lord.
+♩ Response: Lord, hear our prayer.`;
+  }
+  if(id === 'lit-preface'){
+    return `(Liturgy of the Eucharist / Preparation of the Gifts)
+➤ Priest: Blessed are you, Lord God of all creation...
+♩ Response: Blessed be God for ever.
+
+➤ Priest: Pray, brethren (brothers and sisters), that my sacrifice and yours may be acceptable to God, the almighty Father.
+
+♩ Response: May the Lord accept the sacrifice at your hands for the praise and glory of his name, for our good and the good of all his holy Church.
+------------------------------------
+(Prayer over the Offerings)
+➤ Priest: (Prayer over the Offerings)... for ever and ever.
+>        D     G  D
+♩ Response: Amen.
+------------------------------------
+(Preface Dialogue)
+➤ Priest: The Lord be with you.
+>        B     D      G    A   D
+♩ Response: And with your spirit.
+
+➤ Priest: Lift up your hearts.
+>        B     D      G    A   D
+♩ Response: We lift them up to the Lord.
+
+➤ Priest: Let us give thanks to the Lord our God.
+>        A     D     G  A   D
+♩ Response: It is right and just.`;
+  }
+  return song.body || '';
+}
+
 // (2026-07-13) purge seeded default songs & sync liturgical dialogues; prev: sync only
 function isSeededDefaultSong(s){
   if(!s) return false;
@@ -3832,20 +4070,23 @@ function showToast(msg, opts){
 const GSMA_MASS_PART_HINTS = DEFAULT_MASS_PARTS.map(p=>p.toLowerCase());
 
 // (2026-07-13) infer mass part for mass & misa de gallo codes; prev: mass codes
+// (2026-07-13) match all liturgical mass part keywords from title; prev: partial list
 function inferMassPartFromGsmaTitle(title){
   if(!title) return [];
-  if(/\bkyrie\b/i.test(title)) return ['Kyrie'];
+  if(/\b(entrance|pasiuna)\b/i.test(title)) return ['Entrance'];
+  if(/\b(kyrie|ginoo\s+kaloy-?i)\b/i.test(title)) return ['Kyrie'];
   if(/\b(gloria|himaya)\b/i.test(title)) return ['Gloria'];
-  if(/\b(salmo|psalm)\b/i.test(title)) return ['Responsorial Psalm'];
-  if(/\b(aleluya|alleluia)\b/i.test(title)) return ['Gospel Acclamation'];
-  if(/\b(offertory|halad)\b/i.test(title)) return ['Offertory'];
+  if(/\b(salmo|psalm|responsorial)\b/i.test(title)) return ['Responsorial Psalm'];
+  if(/\b(aleluya|alleluia|gospel\s+acclamation)\b/i.test(title)) return ['Gospel Acclamation'];
+  if(/\b(offertory|halad|paghalad)\b/i.test(title)) return ['Offertory'];
   if(/\b(sanctus|santos)\b/i.test(title)) return ['Sanctus'];
-  if(/\bmanluluwas\b/i.test(title)) return ['Memorial Acclamation'];
+  if(/\b(memorial\s+acclamation|acclamation|manluluwas|si\s+kristo)\b/i.test(title)) return ['Memorial Acclamation'];
   if(/\b(great\s+amen|dako\s+nga\s+amen|pinaagi\s+kaniya)\b/i.test(title)) return ['Great Amen'];
   if(/\bamen\b/i.test(title) && !/\b(mag-?ampo|pasiuna)\b/i.test(title)) return ['Great Amen'];
-  if(/\bamahan\s+namo\b/i.test(title)) return ['Our Father'];
-  if(/\b(agnus|kordero|cordero)\b/i.test(title)) return ['Lamb of God'];
-  if(/\b(communion|magnificat)\b/i.test(title)) return ['Communion'];
+  if(/\b(our\s+father|amahan\s+namo|pater\s+noster)\b/i.test(title)) return ['Our Father'];
+  if(/\b(agnus|kordero|cordero|lamb\s+of\s+god)\b/i.test(title)) return ['Lamb of God'];
+  if(/\b(communion|kalawat|magnificat)\b/i.test(title)) return ['Communion'];
+  if(/\b(recessional|katapusan|final\s+hymn)\b/i.test(title)) return ['Recessional'];
   const m = /^\s*0?(\d{1,4})\s*(?:\||\s)/.exec(title);
   if(!m) return [];
   const code = m[1];
@@ -4298,6 +4539,21 @@ function profileDropdownHtml(){
         <div>
           <div style="font-weight:600;">${state.theme === 'light' ? 'Dark Mode' : 'Light Mode'}</div>
           <div class="dropdown-subtext">Switch color appearance</div>
+        </div>
+      </div>
+      <!-- (2026-07-13) clean single-line BIS/ENG switch row in profile dropdown; prev: wrapped 2-line subtext -->
+      <div class="dropdown-lang-row" id="menu-mass-lang-row">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+          <span class="dropdown-icon"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
+          <div style="min-width:0;">
+            <div style="font-weight:600;white-space:nowrap;">Mass Responses</div>
+            <div class="dropdown-subtext" style="white-space:nowrap;">PPT &amp; Cues</div>
+          </div>
+        </div>
+        <div class="mass-lang-toggle is-compact" id="dropdown-mass-lang-toggle" data-lang="${getMassLang()==='english'?'english':'bisaya'}" role="group" aria-label="Mass responses language">
+          <span class="mass-lang-thumb" aria-hidden="true"></span>
+          <button type="button" class="mass-lang-opt" data-lang-opt="bisaya">BIS</button>
+          <button type="button" class="mass-lang-opt" data-lang-opt="english">ENG</button>
         </div>
       </div>
       <div class="dropdown-item" id="menu-open-settings">
@@ -4957,8 +5213,9 @@ function buildSongListRowsHtml(catOverride){
       if(sec.optionalLit){
         const hidden = !!state.hideOptionalCommunionLit;
         secHtml += `
-          <div class="letter-divider" style="display:flex;align-items:center;justify-content:space-between;">
-            <span class="letter-divider-title ${canPickMp ? 'clickable' : ''}" ${canPickMp ? `data-open-mp-picker="${escapeHtml(targetMpName)}" role="button" tabindex="0" title="Find &amp; add songs for ${escapeHtml(targetMpName)}" style="cursor:pointer;"` : ''}>&#10022; ${escapeHtml(sec.title)}</span>
+          <!-- (2026-07-13) make entire letter-divider bar clickable for mass part picker; prev: title span only -->
+          <div class="letter-divider ${canPickMp ? 'clickable' : ''}" ${canPickMp ? `data-open-mp-picker="${escapeHtml(targetMpName)}" role="button" tabindex="0" title="Find &amp; add songs for ${escapeHtml(targetMpName)}"` : ''} style="display:flex;align-items:center;justify-content:space-between;${canPickMp ? 'cursor:pointer;' : ''}">
+            <span class="letter-divider-title ${canPickMp ? 'clickable' : ''}">&#10022; ${escapeHtml(sec.title)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
               ${rightControls || toggle}
               ${!isPeek ? `<button class="cue-toggle-btn" data-toggle-opt-lit="${escapeHtml(sec.litId)}" style="padding:1px 7px;font-size:10px;">${hidden ? 'Show Page' : 'Hide Page'}</button>` : ''}
@@ -4969,8 +5226,9 @@ function buildSongListRowsHtml(catOverride){
         }
       } else {
         secHtml += `
-          <div class="letter-divider" style="${isFirstSection?'display:flex;align-items:center;justify-content:space-between;':''}">
-            <span class="letter-divider-title ${canPickMp ? 'clickable' : ''}" ${canPickMp ? `data-open-mp-picker="${escapeHtml(targetMpName)}" role="button" tabindex="0" title="Find &amp; add songs for ${escapeHtml(targetMpName)}" style="cursor:pointer;"` : ''}>${sec.isLiturgical ? '&#10022; ' : ''}${escapeHtml(sec.title)}</span>
+          <!-- (2026-07-13) make entire letter-divider bar clickable for mass part picker; prev: title span only -->
+          <div class="letter-divider ${canPickMp ? 'clickable' : ''}" ${canPickMp ? `data-open-mp-picker="${escapeHtml(targetMpName)}" role="button" tabindex="0" title="Find &amp; add songs for ${escapeHtml(targetMpName)}"` : ''} style="${isFirstSection?'display:flex;align-items:center;justify-content:space-between;':''}${canPickMp ? 'cursor:pointer;' : ''}">
+            <span class="letter-divider-title ${canPickMp ? 'clickable' : ''}">${sec.isLiturgical ? '&#10022; ' : ''}${escapeHtml(sec.title)}</span>
             ${rightControls || toggle}
           </div>`;
         // (2026-07-13) empty mass part slot text for setlist or folder; prev: folder
@@ -4991,8 +5249,9 @@ function buildSongListRowsHtml(catOverride){
     const targetViewMp = state.filterMassPart || canPickViewMp || viewTitle;
     rows = `
       <div class="song-section-group">
-        <div class="letter-divider" style="display:flex;align-items:center;justify-content:space-between;">
-          <span class="letter-divider-title ${canPickViewMp ? 'clickable' : ''}" ${canPickViewMp ? `data-open-mp-picker="${escapeHtml(targetViewMp)}" role="button" tabindex="0" title="Find &amp; add songs for ${escapeHtml(targetViewMp)}" style="cursor:pointer;"` : ''}>${escapeHtml(viewTitle)}</span>
+        <!-- (2026-07-13) make entire letter-divider bar clickable for mass part picker; prev: title span only -->
+        <div class="letter-divider ${canPickViewMp ? 'clickable' : ''}" ${canPickViewMp ? `data-open-mp-picker="${escapeHtml(targetViewMp)}" role="button" tabindex="0" title="Find &amp; add songs for ${escapeHtml(targetViewMp)}"` : ''} style="display:flex;align-items:center;justify-content:space-between;${canPickViewMp ? 'cursor:pointer;' : ''}">
+          <span class="letter-divider-title ${canPickViewMp ? 'clickable' : ''}">${escapeHtml(viewTitle)}</span>
           <div style="display:flex;align-items:center;gap:6px;">
             ${(state.filterMassPart && !isPeek) ? `
               <button type="button" class="fav-toggle-pill" id="btn-edit-cue-pill" data-edit-mp-cue="${escapeHtml(state.filterMassPart)}" title="Edit Liturgical Cue">
@@ -5061,10 +5320,11 @@ function wireListWrapRows(){
   // (2026-07-13) wire empty mass part slot to open picker modal; prev: none
   document.querySelectorAll('[data-open-mp-picker]').forEach(el=>{
     el.onclick = (e)=>{
+      if(e.target.closest('button')) return;
       e.stopPropagation();
       e.preventDefault();
       const mp = el.dataset.openMpPicker;
-      state.modal = { type: 'masspart-picker', massPart: mp, search: '' };
+      state.modal = { type: 'masspart-picker', massPart: mp, search: '', folder: 'All' };
       render();
     };
   });
@@ -5291,21 +5551,17 @@ function renderListView(animateChipScroll){
         }
       });
     }
-    // (2026-07-13) fade fab when scrolled near bottom; prev: always solid
-    const updateFabNearBottom = () => {
-      const fab = document.getElementById('fab-add');
-      if (!fab) return;
-      const canScroll = initialLw.scrollHeight > initialLw.clientHeight + 60;
-      const nearBottom = (initialLw.scrollTop + initialLw.clientHeight) >= (initialLw.scrollHeight - 80);
-      fab.classList.toggle('is-faded', canScroll && nearBottom);
-    };
-    initialLw.addEventListener('scroll', ()=>{
-      state.lastListScroll = initialLw.scrollTop;
-      // (2026-07-13) blur search input on scroll; prev: keyboard stayed open
+    // (2026-07-13) keep FAB always active & blur search only on user drag/wheel; prev: blurred on filter shrink
+    const blurSearchOnUserScroll = () => {
+      if(Date.now() < (window._suppressSearchBlurUntil || 0)) return;
       if(document.activeElement && document.activeElement.id === 'search-input'){
         document.activeElement.blur();
       }
-      updateFabNearBottom();
+    };
+    initialLw.addEventListener('touchmove', blurSearchOnUserScroll, { passive: true });
+    initialLw.addEventListener('wheel', blurSearchOnUserScroll, { passive: true });
+    initialLw.addEventListener('scroll', ()=>{
+      state.lastListScroll = initialLw.scrollTop;
     }, { passive: true });
 
     // (2026-07-13) hidden pull-to-refresh that verifies Firestore push & sync; prev: none
@@ -5394,7 +5650,7 @@ function renderListView(animateChipScroll){
     };
     initialLw.addEventListener('touchend', finishPtr, { passive: true });
     initialLw.addEventListener('touchcancel', ()=>{ ptrTracking = false; ptrPull = 0; resetPtr(); }, { passive: true });
-    updateFabNearBottom();
+    // (2026-07-13) removed bottom FAB fade so + button stays always clickable; prev: updateFabNearBottom()
   }
 
   // (2026-07-13) save & restore previous folder when opening/clearing search; prev: stayed in folder
@@ -5438,7 +5694,9 @@ function renderListView(animateChipScroll){
 
   const searchInp = document.getElementById('search-input');
   if(searchInp){
+    // (2026-07-13) keep keyboard open during live search filtering; prev: list shrink blurred input
     searchInp.oninput = e=>{
+      window._suppressSearchBlurUntil = Date.now() + 450;
       state.search = e.target.value;
       if(state.search.trim()){
         savePreSearchFilter();
@@ -5447,9 +5705,11 @@ function renderListView(animateChipScroll){
       }
       const lw = document.getElementById('list-wrap');
       if(lw){
+        lw.scrollTop = 0;
         lw.innerHTML = buildSongListRowsHtml();
         wireListWrapRows();
       }
+      if(document.activeElement !== searchInp) searchInp.focus();
       const clearBtn = document.getElementById('btn-clear-search') || document.getElementById('btn-close-search');
       if(clearBtn){
         clearBtn.id = state.search ? 'btn-clear-search' : 'btn-close-search';
@@ -5744,6 +6004,24 @@ function renderListView(animateChipScroll){
       renderListView();
     };
   }
+  // (2026-07-13) wire sliding Bisaya/English pill toggle in profile dropdown; prev: none
+  const ddLangRow = document.getElementById('menu-mass-lang-row');
+  const ddLangToggle = document.getElementById('dropdown-mass-lang-toggle');
+  if(ddLangRow && ddLangToggle){
+    const applyDdLang = (nextLang)=>{
+      if(getMassLang() === nextLang) return;
+      setMassLang(nextLang);
+      ddLangToggle.setAttribute('data-lang', nextLang);
+      showToast('Mass responses: ' + (nextLang === 'english' ? 'English' : 'Bisaya'));
+    };
+    ddLangToggle.querySelectorAll('[data-lang-opt]').forEach(btn=>{
+      btn.onclick = (e)=>{ e.stopPropagation(); applyDdLang(btn.dataset.langOpt); };
+    });
+    ddLangRow.onclick = (e)=>{
+      e.stopPropagation();
+      applyDdLang(getMassLang() === 'english' ? 'bisaya' : 'english');
+    };
+  }
   const openSettingsMenu = document.getElementById('menu-open-settings');
   if(openSettingsMenu){
     openSettingsMenu.onclick = ()=>{
@@ -5882,26 +6160,45 @@ function renderListView(animateChipScroll){
       render();
     };
   }
-  // (2026-07-13) keep chiprow scroll stable when active chip is visible; prev: overscroll jitter
+  // (2026-07-13) instant scroll restore + smooth rAF centering on mobile; prev: CSS smooth jumped from 0
   const newChipRow = document.querySelector('.chiprow');
   if(newChipRow){
+    if(window._chipScrollRaf){ cancelAnimationFrame(window._chipScrollRaf); window._chipScrollRaf = null; }
+    newChipRow.style.scrollBehavior = 'auto';
     newChipRow.scrollLeft = prevChipScroll;
     const activeChip = newChipRow.querySelector('.chip.active');
     if(activeChip){
       const viewW = newChipRow.clientWidth;
-      const chipLeft = activeChip.offsetLeft;
-      const chipRight = chipLeft + activeChip.offsetWidth;
-      const isVisible = chipLeft >= prevChipScroll + 10 && chipRight <= prevChipScroll + viewW - 10;
-      if(!isVisible){
-        const maxScroll = Math.max(0, newChipRow.scrollWidth - viewW);
-        const targetLeft = Math.max(0, Math.min(maxScroll, chipLeft - (viewW / 2) + (activeChip.offsetWidth / 2)));
-        if(animateChipScroll){
-          requestAnimationFrame(()=>{
-            if(newChipRow) newChipRow.scrollTo({ left: targetLeft, behavior: 'smooth' });
-          });
-        } else {
-          newChipRow.scrollLeft = targetLeft;
+      const rowRect = newChipRow.getBoundingClientRect();
+      const chipRect = activeChip.getBoundingClientRect();
+      const chipLeft = (chipRect.left - rowRect.left) + newChipRow.scrollLeft;
+      const chipRight = chipLeft + chipRect.width;
+      const maxScroll = Math.max(0, newChipRow.scrollWidth - viewW);
+      const targetLeft = Math.max(0, Math.min(maxScroll, chipLeft - (viewW / 2) + (chipRect.width / 2)));
+      if(animateChipScroll){
+        activeChip.classList.add('chip-just-selected');
+        setTimeout(()=>{ activeChip.classList.remove('chip-just-selected'); }, 240);
+        const startLeft = newChipRow.scrollLeft;
+        const delta = targetLeft - startLeft;
+        if(Math.abs(delta) > 4){
+          const dur = 260;
+          const t0 = performance.now();
+          const cancelChipAnim = ()=>{ if(window._chipScrollRaf){ cancelAnimationFrame(window._chipScrollRaf); window._chipScrollRaf = null; } };
+          newChipRow.addEventListener('touchstart', cancelChipAnim, { passive: true, once: true });
+          newChipRow.addEventListener('wheel', cancelChipAnim, { passive: true, once: true });
+          newChipRow.addEventListener('mousedown', cancelChipAnim, { passive: true, once: true });
+          const stepChip = (now)=>{
+            const p = Math.min(1, (now - t0) / dur);
+            const ease = 1 - Math.pow(1 - p, 3);
+            newChipRow.scrollLeft = startLeft + delta * ease;
+            if(p < 1) window._chipScrollRaf = requestAnimationFrame(stepChip);
+            else window._chipScrollRaf = null;
+          };
+          window._chipScrollRaf = requestAnimationFrame(stepChip);
         }
+      } else {
+        const isVisible = chipLeft >= prevChipScroll + 10 && chipRight <= prevChipScroll + viewW - 10;
+        if(!isVisible) newChipRow.scrollLeft = targetLeft;
       }
     }
   }
@@ -6323,7 +6620,15 @@ function openViewer(id, fromSetlistId, preferredMassPart){
   }
   render();
 }
-function currentSong(){ return state.songs.find(s=>s.id===state.currentId); }
+// (2026-07-13) resolve virtual PPT Mass response items alongside real songs; prev: state.songs only
+function currentSong(){
+  const real = state.songs.find(s=>s.id===state.currentId);
+  if(real) return real;
+  if(state.currentId && String(state.currentId).startsWith('vcue-') && typeof getPptSongList === 'function'){
+    return getPptSongList().find(s=>s.id===state.currentId) || null;
+  }
+  return null;
+}
 
 // (2026-07-13) include misal romano responses in setlist viewer; prev: raw songs
 function getViewerSongList(){
@@ -6354,6 +6659,245 @@ function getViewerSongList(){
     });
   });
   return ordered;
+}
+
+// (2026-07-13) build ordered PPT song list with virtual Mass response items for missing parts & first-song tagging; prev: viewer list only
+const PPT_LIT_RESPONSE_PARTS = [
+  { key: 'kyrie', label: 'Kyrie', orderIdx: 1, title: 'Introductory Rites (Kyrie)' },
+  { key: 'responsorial psalm', label: 'Responsorial Psalm', orderIdx: 3, title: 'Collect & First Reading' },
+  { key: 'gospel', label: 'Gospel', orderIdx: 4.5, title: 'Gospel, Homily & Creed' },
+  { key: 'lamb of god', label: 'Lamb of God', orderIdx: 10, title: 'Sign of Peace' },
+  { key: 'communion', label: 'Communion', orderIdx: 11, title: 'Before Communion' },
+  { key: 'recessional', label: 'Recessional', orderIdx: 12, title: 'Concluding Rites' }
+];
+function getPptItemPartKey(item){
+  if(!item) return '';
+  if(isPrayersOfFaithfulSong(item)) return 'gospel';
+  const raw = item._viewerMassPart || (Array.isArray(item.massParts) && item.massParts[0]) || '';
+  return getMassPartCueKey(raw) || String(raw).toLowerCase().trim();
+}
+function getPptSongList(){
+  const base = getViewerSongList().map(item => ({ ...item }));
+  const isMassFlow = state.libraryMode !== 'personal' && !state.filterMassPart && !state.filterFlag && !state.filterArtist && !(state.search && state.search.trim());
+  if(!isMassFlow){
+    const seenParts = new Set();
+    base.forEach(item => {
+      const pk = getPptItemPartKey(item);
+      if(pk && !seenParts.has(pk)){
+        seenParts.add(pk);
+        if(['kyrie','responsorial psalm','lamb of god','communion','recessional'].includes(pk)){
+          item._pptPreCuePart = pk;
+        }
+      }
+    });
+    return base;
+  }
+
+  const rankOfItem = (item)=>{
+    if(isPrayersOfFaithfulSong(item)) return 4.5;
+    const raw = item._viewerMassPart || (Array.isArray(item.massParts) && item.massParts[0]) || '';
+    const idx = DEFAULT_MASS_PARTS.findIndex(p => p.toLowerCase() === String(raw).toLowerCase());
+    if(item.id === 'lit-preface') return 5.5;
+    return idx >= 0 ? idx : 99;
+  };
+
+  const existingKeys = new Set(base.map(getPptItemPartKey));
+  const result = base.slice();
+  PPT_LIT_RESPONSE_PARTS.forEach(spec => {
+    if(!existingKeys.has(spec.key)){
+      if(spec.key === 'gospel'){
+        const realGospel = state.songs.find(x => x.id === 'lit-gospel');
+        if(realGospel){
+          result.push({ ...realGospel, _viewerMassPart: 'Gospel' });
+          return;
+        }
+      }
+      result.push({
+        id: 'vcue-' + spec.key.replace(/\s+/g, '-'),
+        title: spec.title,
+        massParts: [spec.label],
+        _viewerMassPart: spec.label,
+        isVirtualMassCue: true,
+        _pptPreCuePart: spec.key,
+        body: ''
+      });
+    }
+  });
+
+  const indexed = result.map((it, origIdx) => ({ it, origIdx, rank: rankOfItem(it) }));
+  indexed.sort((a, b) => (a.rank - b.rank) || (a.origIdx - b.origIdx));
+  const finalList = indexed.map(x => x.it);
+
+  const tagged = new Set();
+  finalList.forEach(item => {
+    const pk = getPptItemPartKey(item);
+    if(pk && !tagged.has(pk)){
+      tagged.add(pk);
+      if(['kyrie','responsorial psalm','lamb of god','communion','recessional'].includes(pk)){
+        item._pptPreCuePart = pk;
+      }
+    } else if(!item.isVirtualMassCue){
+      delete item._pptPreCuePart;
+    }
+  });
+  return finalList;
+}
+
+// (2026-07-13) generate Bisaya/English PPT liturgical response slides per Mass part; prev: none
+function getPptMassPreSlides(partKey){
+  const en = getMassLang() === 'english';
+  const blank = () => ({ section: 'Blank', lines: [], voices: [], isMidBlankSlide: true });
+  const priest = (sec, txt) => ({ section: sec, lines: [txt], voices: [null], isPriestSlide: true, isMassResponseSlide: true });
+  const resp = (sec, txt) => ({ section: sec, lines: [txt], voices: [null], isMassResponseSlide: true });
+
+  if(partKey === 'kyrie'){
+    return [
+      priest('Introductory Rites', en ? 'In the name of the Father, and of the Son, and of the Holy Spirit.' : 'Sa Ngalan sa Amahan, sa Anak, ug sa Espiritu Santo.'),
+      resp('Introductory Rites', 'Amen.'),
+      priest('Greeting', en ? 'The grace of our Lord Jesus Christ, and the love of God, and the communion of the Holy Spirit be with you all.' : 'Ang grasya sa atong Ginoong Jesu Cristo... maanaa kaninyo.'),
+      resp('Greeting', en ? 'And with your spirit.' : 'Maanaa usab kanimo.'),
+      blank()
+    ];
+  }
+  if(partKey === 'responsorial psalm'){
+    return [
+      blank(),
+      resp('Opening Prayer', 'Amen.'),
+      blank(),
+      priest('First Reading', en ? 'The Word of the Lord.' : 'Ang Pulong sa Ginoo.'),
+      resp('First Reading', en ? 'Thanks be to God.' : 'Salamat sa Dios.'),
+      blank()
+    ];
+  }
+  if(partKey === 'lamb of god'){
+    return [
+      resp('Sign of Peace', 'Amen.'),
+      priest('Sign of Peace', en ? 'The peace of the Lord be with you always.' : 'Ang kalinaw sa Ginoo maanaa kaninyo.'),
+      resp('Sign of Peace', en ? 'And with your spirit.' : 'Maanaa usab kanimo.'),
+      blank()
+    ];
+  }
+  if(partKey === 'communion'){
+    // (2026-07-13) read customized Communion response from Edit Cue when available; prev: hardcoded string
+    const liveCommCue = findMassPartCue('communion');
+    const customCommResp = liveCommCue && liveCommCue.cues && liveCommCue.cues[0] && liveCommCue.cues[0].response
+      ? String(liveCommCue.cues[0].response).replace(/\s*\(bell\)\s*/gi, '').trim()
+      : '';
+    return [
+      resp('Before Communion', customCommResp || (en
+        ? 'Lord, I am not worthy that you should enter under my roof, but only say the word and my soul shall be healed.'
+        : 'Ginoo, dili ako angay nga mokalawat kanimo, apan ipamulong lamang ug mamaayo ako.')),
+      blank()
+    ];
+  }
+  if(partKey === 'recessional'){
+    return [
+      resp('Concluding Rites', 'Amen.'),
+      priest('Concluding Rites', en ? 'The Lord be with you.' : 'Ang Ginoo maanaa kaninyo.'),
+      resp('Concluding Rites', en ? 'And with your spirit.' : 'Maanaa usab kanimo.'),
+      priest('Final Blessing', en ? 'May almighty God bless you, the Father, and the Son, and the Holy Spirit.' : 'Manalangin kaninyo ang Dios nga makagagahum sa tanan, ang Amahan, ug ang Anak, ug ang Espiritu Santo.'),
+      resp('Final Blessing', 'Amen.'),
+      priest('Dismissal', en ? 'Go in peace.' : 'Tapos na ang Misa. Lakaw kamo diha sa kalinaw ni Cristo.'),
+      resp('Dismissal', en ? 'Thanks be to God.' : 'Salamat sa Dios.'),
+      blank()
+    ];
+  }
+  return [];
+}
+
+// (2026-07-13) build complete Gospel, Homily, Creed & Prayers of the Faithful PPT flow (Bisaya/English); prev: raw body
+function buildGospelPptSlides(song, maxLines){
+  const en = getMassLang() === 'english';
+  const blank = () => ({ section: 'Blank', lines: [], voices: [], isMidBlankSlide: true });
+  const priest = (sec, txt) => ({ section: sec, lines: [txt], voices: [null], isPriestSlide: true, isMassResponseSlide: true });
+  const resp = (sec, txt) => ({ section: sec, lines: [txt], voices: [null], isMassResponseSlide: true });
+
+  const out = [
+    priest('Gospel', en ? 'The Lord be with you.' : 'Ang Ginoo maanaa kaninyo.'),
+    resp('Gospel', en ? 'And with your spirit.' : 'Maanaa usab kanimo.'),
+    priest('Gospel', en ? 'A reading from the holy Gospel according to ...' : 'Pagbasa gikan sa Santos nga Ebanghelyo sumala ni San ...'),
+    resp('Gospel', en ? 'Glory to you, O Lord.' : 'Himayaon ikaw, O Ginoo.'),
+    blank(),
+    priest('Gospel', en ? 'The Gospel of the Lord.' : 'Ang Ebanghelyo sa Ginoo.'),
+    resp('Gospel', en ? 'Praise to you, Lord Jesus Christ.' : 'Daygon ikaw, O Cristo.'),
+    blank(),
+    { section: 'Homily', lines: ['HOMILY'], voices: [null], isHomilySlide: true, homilySub: getHomilyPresider() },
+    blank()
+  ];
+
+  const bisayaCreedLines = [
+    'Nagatoo ako sa Dios Amahan Makagagahum sa tanan,',
+    'Magbubuhat sa langit ug sa yuta.',
+    'Ug kang Jesu-Cristo, Iyang Bugtong Anak, atong Ginoo;',
+    'gipanamkon Siya sa lalang sa Espiritu Santo,',
+    'gianak ni Maria nga Birhen,',
+    'gisakit sa sugo ni Poncio Pilato,',
+    'gilansang sa krus, namatay ug gilubong;',
+    'mikunsad sa mga minatay, sa ikatulo ka adlaw nabanhaw;',
+    'misaka sa langit, nagalingkod sa tuo sa Dios Amahan Makagagahum sa tanan;',
+    'gikan didto mobalik Siya aron paghukom sa mga buhi ug sa mga minatay.',
+    'Nagatoo ako sa Espiritu Santo, sa Santa Iglesia Katolika,',
+    'sa kaambitan sa mga Santos, sa kapasayloan sa mga sala,',
+    'sa pagkabanhaw sa lawas, ug sa kinabuhing dayon. Amen.'
+  ];
+  const englishCreedLines = [
+    'I believe in God, the Father almighty,',
+    'Creator of heaven and earth,',
+    'and in Jesus Christ, his only Son, our Lord,',
+    'who was conceived by the Holy Spirit,',
+    'born of the Virgin Mary,',
+    'suffered under Pontius Pilate,',
+    'was crucified, died and was buried;',
+    'he descended into hell; on the third day he rose again from the dead;',
+    'he ascended into heaven, and is seated at the right hand of God the Father almighty;',
+    'from there he will come to judge the living and the dead.',
+    'I believe in the Holy Spirit, the holy catholic Church,',
+    'the communion of saints, the forgiveness of sins,',
+    'the resurrection of the body, and life everlasting. Amen.'
+  ];
+  // (2026-07-13) read user-edited Bisaya Creed lines directly from song.body; prev: hardcoded array
+  let customBisayaCreed = [];
+  if(!en && song && song.body){
+    const rawBodyLines = String(song.body).split(/\r?\n/);
+    let inCreed = false;
+    for(const rawLn of rawBodyLines){
+      const tr = rawLn.trim();
+      if(!inCreed){
+        if(/nagatoo\s+ako/i.test(tr)){
+          inCreed = true;
+          const cleaned = tr.replace(/^(?:[\u2669\u211fR]\s*)?(?:Response|People|All)\s*[:\-]\s*/i, '').trim();
+          if(cleaned) customBisayaCreed.push(cleaned);
+        }
+      } else {
+        if(/^[\-=_]{3,}$/.test(tr) || /pag-?ampo\s+sa\s+katilingban|prayers\s+of\s+the\s+faithful/i.test(tr)) break;
+        if(!tr) continue;
+        if(/^\(.*\)$/.test(tr) || /^\[.*\]$/.test(tr)) continue;
+        const cleaned = tr.replace(/^(?:[\u2669\u211fR]\s*)?(?:Response|People|All)\s*[:\-]\s*/i, '').trim();
+        if(cleaned) customBisayaCreed.push(cleaned);
+      }
+    }
+  }
+  const creedSrc = en ? englishCreedLines : (customBisayaCreed.length > 0 ? customBisayaCreed : bisayaCreedLines);
+  const creedChunk = Math.max(1, Math.min(4, maxLines || 2));
+  for(let i = 0; i < creedSrc.length; i += creedChunk){
+    const slice = creedSrc.slice(i, i + creedChunk);
+    out.push({ section: 'Creed', lines: slice, voices: slice.map(()=>null), isCreedSlide: true });
+  }
+  out.push(blank());
+
+  const slots = getPsalmSlots(song);
+  const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
+  let prayerResp = (slots[activeSlot] || '').trim();
+  if(!prayerResp || (en && /^dungga ang among pag-?ampo/i.test(prayerResp))){
+    prayerResp = en ? 'Lord, hear our prayer.' : 'Dungga ang among pag-ampo.';
+  }
+  const prLines = prayerResp.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  for(let i = 0; i < prLines.length; i += creedChunk){
+    const slice = prLines.slice(i, i + creedChunk);
+    out.push({ section: 'Prayers of the Faithful', lines: slice, voices: slice.map(()=>null), isPrayerResponseSlide: true });
+  }
+  out.push({ section: '', lines: [], voices: [], isEndBlankSlide: true });
+  return out;
 }
 
 // (2026-07-13) interactive piano pitch finder & auto-transposing cue chords; prev: static chords
@@ -6725,15 +7269,18 @@ function renderMassPartCueCard(song, isPeek = false){
     // (2026-07-13) only show piano on dialogue songs with chords; prev: all lit- songs
     const litHasChords = (song.body || '').split('\n').some(l => classifyLine(l) === 'chord' || l.trim().startsWith('>'));
     if(!litHasChords) return '';
-    const cleanTitle = cleanSongTitleForDisplay(song.title) || 'Liturgical Dialogue';
-    // (2026-07-13) compact lit piano cue card markup; prev: spaced multi-line template
-    // (2026-07-13) restrict liturgical dialogue Edit button to johnpaulinso123@gmail.com; prev: all users
+    // (2026-07-13) translate lit cue header title & add BIS/ENG button; prev: Bisaya title only
+    const rawCleanTitle = cleanSongTitleForDisplay(song.title) || 'Liturgical Dialogue';
+    const cleanTitle = getMassLang() === 'english'
+      ? (song.id === 'lit-ebanghelyo' ? 'Gospel Dialogue' : (song.id === 'lit-preface' ? 'Preface Dialogue' : rawCleanTitle))
+      : rawCleanTitle;
     const canEditLit = !!(typeof firebaseUser !== 'undefined' && firebaseUser && firebaseUser.email && firebaseUser.email.toLowerCase().trim() === 'johnpaulinso123@gmail.com');
-    const editLitBtn = (!isPeek && canEditLit) ? `<button class="cue-toggle-btn" id="btn-edit-lit-dialogue" title="Edit Dialogue Page">${iconEdit()}<span>Edit</span></button>` : '';
+    const langLitBtn = !isPeek ? `<button type="button" class="cue-toggle-btn btn-cue-lang-toggle" data-toggle-mass-lang="1" title="Switch Mass responses between Bisaya and English">${getMassLang()==='english' ? 'ENG' : 'BIS'}</button>` : '';
+    const editLitBtn = (!isPeek && canEditLit) ? `<button type="button" class="cue-toggle-btn" id="btn-edit-lit-dialogue" title="Edit Dialogue Page">${iconEdit()}<span>Edit</span></button>` : '';
     if(state.hideCueCard){
-      return `<div class="masspart-cue-card collapsed" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)} &bull; Priest Pitch Finder</span></div><div class="masspart-cue-actions">${editLitBtn}${!isPeek ? `<button class="cue-toggle-btn" id="btn-toggle-cue" title="Show Pitch Finder">${iconCueShow()}<span>Show Piano</span></button>` : ''}</div></div></div>`;
+      return `<div class="masspart-cue-card collapsed" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)}</span></div><div class="masspart-cue-actions">${langLitBtn}${editLitBtn}${!isPeek ? `<button type="button" class="cue-toggle-btn" id="btn-toggle-cue" title="Show Pitch Finder">${iconCueShow()}<span>Show Piano</span></button>` : ''}</div></div></div>`;
     }
-    return `<div class="masspart-cue-card" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)} &bull; Priest Pitch Finder</span></div><div class="masspart-cue-actions">${editLitBtn}${!isPeek ? `<button class="cue-toggle-btn" id="btn-toggle-cue" title="Hide Pitch Finder">${iconCueHide()}<span>Hide Piano</span></button>` : ''}</div></div>${renderCuePianoFinder()}</div>`;
+    return `<div class="masspart-cue-card" ${isPeek ? '' : 'id="masspart-cue-card"'}><div class="masspart-cue-header"><div class="masspart-cue-title"><span class="masspart-cue-star">&#10022;</span><span class="masspart-cue-title-text">${escapeHtml(cleanTitle)}</span></div><div class="masspart-cue-actions">${langLitBtn}${editLitBtn}${!isPeek ? `<button type="button" class="cue-toggle-btn" id="btn-toggle-cue" title="Hide Pitch Finder">${iconCueHide()}<span>Hide Piano</span></button>` : ''}</div></div>${renderCuePianoFinder()}</div>`;
   }
   const rawParts = song.massParts || [];
   if(!rawParts || rawParts.length === 0) return '';
@@ -6819,6 +7366,8 @@ function renderMassPartCueCard(song, isPeek = false){
         </div>
         <div class="masspart-cue-actions">
           ${!isPeek ? `
+          <!-- (2026-07-13) one-tap Bisaya/English language toggle in cue card header; prev: Bisaya only -->
+          <button type="button" class="cue-toggle-btn btn-cue-lang-toggle" data-toggle-mass-lang="1" title="Switch Mass responses & cues between Bisaya and English">${getMassLang()==='english' ? 'ENG' : 'BIS'}</button>
           <button class="cue-toggle-btn btn-open-cue-editor" id="btn-open-cue-editor" title="Edit Liturgical Dialogue & Chords" data-mp="${escapeHtml(currentPart)}">
             <span style="display:inline-flex;align-items:center;width:11px;height:11px;">${iconEdit()}</span>
             <span>Edit Cue</span>
@@ -6967,13 +7516,13 @@ window.handleStaffPlayClick = handleStaffPlayClick;
 window.playPianoNote = playPianoNote;
 
 // (2026-07-13) render accordion dropdown for intro melody; prev: static box
-function renderIntroMelodySection(introMelody, isCollapsed, songId){
+function renderIntroMelodySection(introMelody, isCollapsed, songId, transposeOffset = 0, preferFlat = false){
   if(!introMelody || !introMelody.trim()) return '';
   const lines = introMelody.split(/\r?\n/).map(l=>l.trimEnd()).filter(l=>l.trim().length > 0);
   const parsedStaffs = [];
   lines.forEach(line=>{
     if(/^(?:>|\s)*(?:intro\s*:)/i.test(line)) return;
-    const staff = renderMelodyStaffLine(line);
+    const staff = renderMelodyStaffLine(line, transposeOffset, preferFlat);
     if(staff) parsedStaffs.push(staff);
   });
   if(!parsedStaffs.length) return '';
@@ -7061,7 +7610,15 @@ function renderSongSheetContent(s, isPeek){
   // (2026-07-13) use getEffectiveSongKey for viewer transpose; prev: s.key
   const effKey = getEffectiveSongKey(s);
   const preferFlat = FLAT_KEYS.has(transposeKeyLabel(effKey, offset));
-  const body = offset ? transposeBody(s.body, offset, preferFlat) : s.body;
+  // (2026-07-13) translate built-in lit-ebanghelyo/lit-preface body in English mode; prev: Bisaya body only
+  let effectiveRawBody = getLiturgicalDialogueBodyForLang(s);
+  if(isPrayersOfFaithfulSong(s)){
+    const pSlots = getPsalmSlots(s);
+    const pIdx = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < pSlots.length) ? state.psalmActiveSlot : 0;
+    const pTxt = (pSlots[pIdx] || '').trim();
+    if(pTxt) effectiveRawBody = applyPrayerResponseToBody(effectiveRawBody, pTxt);
+  }
+  const body = offset ? transposeBody(effectiveRawBody, offset, preferFlat) : effectiveRawBody;
   const flag = getSongFlag(s);
   const flagPill = flag ? `<span class="song-flag-pill" style="background-color:${flag.color};"></span>` : '';
   const isLit = !!(s && s.id && String(s.id).startsWith('lit-'));
@@ -7078,7 +7635,7 @@ function renderSongSheetContent(s, isPeek){
     const line = rawLines[i];
     const cls = classifyLine(line);
     if(cls === 'melody'){
-      if(!isLyricsMode) renderedLines.push(renderMelodyStaffLine(line));
+      if(!isLyricsMode) renderedLines.push(renderMelodyStaffLine(line, offset, preferFlat));
     } else if(cls === 'bracket'){
       if(!isLyricsMode) renderedLines.push(`<div class="lyric-line">${renderBracketLine(line)}</div>`);
     } else if(cls === 'divider'){
@@ -7101,7 +7658,7 @@ function renderSongSheetContent(s, isPeek){
       while(i + 1 < rawLines.length && rawLines[i + 1].trim() === ''){ i++; }
     } else if(cls === 'section'){
       // (2026-07-13) preface cue piano above pag-ampo ibabaw; prev: preface dialogue
-      if(s.id === 'lit-preface' && !isPeek && !prefaceCueRendered && (/pag-?ampo\s+ibabaw/i.test(line) || /pasiuna\s+nga\s+pag-?ampo|preface\s+dialogue/i.test(line))){
+      if(s.id === 'lit-preface' && !isPeek && !prefaceCueRendered && (/pag-?ampo\s+ibabaw|prayer\s+over\s+the\s+offerings/i.test(line) || /pasiuna\s+nga\s+pag-?ampo|preface\s+dialogue/i.test(line))){
         prefaceCueRendered = true;
         while(renderedLines.length > 0 && (renderedLines[renderedLines.length - 1] === '<hr class="chart-hr"/>' || renderedLines[renderedLines.length - 1] === '<div>&nbsp;</div>')){
           renderedLines.pop();
@@ -7128,7 +7685,7 @@ function renderSongSheetContent(s, isPeek){
       while(i + 1 < rawLines.length && rawLines[i + 1].trim() === ''){ i++; }
     } else if(cls === 'priest'){
       // (2026-07-13) fallback preface cue above pag-ampo ibabaw; prev: maanaa only
-      if(s.id === 'lit-preface' && !isPeek && !prefaceCueRendered && (/pag-?ampo\s+ibabaw/i.test(line) || /maanaa\s+kaninyo/i.test(line))){
+      if(s.id === 'lit-preface' && !isPeek && !prefaceCueRendered && (/pag-?ampo\s+ibabaw|prayer\s+over\s+the\s+offerings/i.test(line) || /maanaa\s+kaninyo|the\s+lord\s+be\s+with\s+you/i.test(line))){
         prefaceCueRendered = true;
         while(renderedLines.length > 0 && (renderedLines[renderedLines.length - 1] === '<hr class="chart-hr"/>' || renderedLines[renderedLines.length - 1] === '<div>&nbsp;</div>')){
           renderedLines.pop();
@@ -7225,7 +7782,7 @@ function renderSongSheetContent(s, isPeek){
         ${renderSongPracticePillsHtml(s)}
       </div>
     `}
-    ${isMemberLyricsOnly ? '' : renderIntroMelodySection(s.introMelody, s.introMelodyCollapsed, s.id)}
+    ${isMemberLyricsOnly ? '' : renderIntroMelodySection(s.introMelody, s.introMelodyCollapsed, s.id, offset, preferFlat)}
     <div class="chart-body" ${isPeek ? '' : 'id="chart-body"'}>${lines}</div>
     ${renderMassPartFooterCue(s)}
   `;
@@ -7240,26 +7797,84 @@ function renderPeekSlide(s, isNext, fontSize){
     </div>`;
 }
 
-// (2026-07-13) restrict Psalm split panel strictly to SALMO BOGO; prev: any psalm
+// (2026-07-13) support split-screen response panel on SALMO BOGO & Prayers of the Faithful; prev: Salmo Bogo only
 function isPsalmSong(song){
   if(!song) return false;
   return /salmo\s+bogo/i.test(song.title || '');
 }
-// (2026-07-13) support dynamic 1-10 Psalm slots (P1-P10); prev: fixed 3 slots
+function isPrayersOfFaithfulSong(song){
+  if(!song) return false;
+  return song.id === 'lit-gospel' || /ebanghelyo|prayers\s+of\s+the\s+faithful|pag-?ampo\s+sa\s+katilingban/i.test(song.title || '');
+}
+function hasSplitResponsePanel(song){
+  return isPsalmSong(song) || isPrayersOfFaithfulSong(song);
+}
+// (2026-07-13) seed Prayer R1 from Pag-ampo sa Katilingban Response in body; prev: generic fallback
+// (2026-07-13) mirror active R1-R10 prayer response into Pag-ampo sa Katilingban body; prev: static body
+function applyPrayerResponseToBody(body, respText){
+  const cleanResp = String(respText || '').trim();
+  if(!body || !cleanResp) return body;
+  const idx = body.search(/pag-?ampo\s+sa\s+katilingban|prayers\s+of\s+the\s+faithful/i);
+  if(idx < 0) return body;
+  const head = body.slice(0, idx);
+  const lines = body.slice(idx).split(/\r?\n/);
+  for(let i = 0; i < lines.length; i++){
+    const m = /^((?:[\u2669\u211fR]\s*)?(?:Response|People|All)\s*[:\-]\s*)(.*)$/i.exec(lines[i].trim());
+    if(m){
+      let endIdx = i + 1;
+      while(endIdx < lines.length){
+        const nxt = lines[endIdx].trim();
+        if(!nxt || /^[-=_]{3,}$/.test(nxt) || /^(?:[\u27a4>]\s*)?(?:Priest|Presider|Celebrant)/i.test(nxt)) break;
+        endIdx++;
+      }
+      const respLines = cleanResp.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const replaced = [m[1] + respLines[0], ...respLines.slice(1)];
+      lines.splice(i, endIdx - i, ...replaced);
+      return head + lines.join('\n');
+    }
+  }
+  return body;
+}
+function extractDefaultPrayerResponse(song){
+  const body = (song && song.body) ? String(song.body) : '';
+  const idx = body.search(/pag-?ampo\s+sa\s+katilingban|prayers\s+of\s+the\s+faithful/i);
+  if(idx >= 0){
+    const tail = body.slice(idx).split(/\r?\n/);
+    for(let i = 0; i < tail.length; i++){
+      const ln = tail[i].trim();
+      const m = /^(?:[\u2669\u211fR]\s*)?(?:Response|People|All)\s*[:\-]\s*(.+)$/i.exec(ln);
+      if(m && m[1].trim()){
+        const linesOut = [m[1].trim()];
+        for(let j = i + 1; j < tail.length; j++){
+          const nxt = tail[j].trim();
+          if(!nxt || /^[-=_]{3,}$/.test(nxt) || /^(?:[\u27a4>]\s*)?(?:Priest|Presider|Celebrant)/i.test(nxt)) break;
+          linesOut.push(nxt);
+        }
+        return linesOut.join('\n');
+      }
+    }
+  }
+  return 'Dungga ang among pag-ampo.';
+}
 function getPsalmSlots(song){
   let slots = Array.isArray(song && song.psalmSlots) ? song.psalmSlots.slice(0, 10) : [];
-  if(slots.length === 0) slots = ['', '', ''];
+  if(slots.length === 0){
+    slots = isPrayersOfFaithfulSong(song) ? [extractDefaultPrayerResponse(song), '', ''] : ['', '', ''];
+  }
   if(!slots[0] && song && song.psalmLyrics) slots[0] = song.psalmLyrics;
   return slots;
 }
-// (2026-07-13) render split-screen Psalm lyrics PPT panel; prev: none
+// (2026-07-13) render split-screen Psalm / Prayers of the Faithful response panel; prev: Psalm only
 function renderPsalmSplitPanelHtml(song){
-  if(!isPsalmSong(song)) return '';
+  if(!hasSplitResponsePanel(song)) return '';
+  const isPrayerPanel = isPrayersOfFaithfulSong(song);
+  const slotPrefix = isPrayerPanel ? 'R' : 'P';
+  const slotNoun = isPrayerPanel ? 'Prayer Response' : 'Psalm';
   const slots = getPsalmSlots(song);
   const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
   const lyrics = (slots[activeSlot] || '').trim();
   const isEditing = !!state.psalmEditing;
-  const slides = lyrics ? buildPptSlides({ title: song.title, body: lyrics }, state.psalmMiniLines || 2) : [];
+  const slides = lyrics ? buildPptSlides({ title: song.title, body: lyrics, _fromSplitPanel: true }, state.psalmMiniLines || 2) : [];
   const realCount = Math.max(0, slides.length - (slides.length > 0 && slides[slides.length - 1].isBlankEnd ? 1 : 0));
   if(!state.psalmMiniSlideIndex || state.psalmMiniSlideIndex < 0) state.psalmMiniSlideIndex = 0;
   if(slides.length > 0 && state.psalmMiniSlideIndex >= slides.length) state.psalmMiniSlideIndex = slides.length - 1;
@@ -7287,9 +7902,9 @@ function renderPsalmSplitPanelHtml(song){
           <!-- (2026-07-13) scrollable P1-P10 tabs (long-press to delete) + always-visible +; prev: clipped x -->
           <div class="psalm-slot-bar">
             <div class="psalm-slot-tabs" id="psalm-slot-tabs">
-              ${slots.map((_, idx) => `<button type="button" class="psalm-slot-btn ${activeSlot===idx?'is-active':''}" data-psalm-slot="${idx}" title="Tap to open, hold to delete">P${idx+1}</button>`).join('')}
+              ${slots.map((_, idx) => `<button type="button" class="psalm-slot-btn ${activeSlot===idx?'is-active':''}" data-psalm-slot="${idx}" title="Tap to open, hold to delete">${slotPrefix}${idx+1}</button>`).join('')}
             </div>
-            ${slots.length < 10 ? `<button type="button" class="psalm-slot-add-btn" id="psalm-slot-add" title="Add Psalm slot">+</button>` : ''}
+            ${slots.length < 10 ? `<button type="button" class="psalm-slot-add-btn" id="psalm-slot-add" title="Add ${slotNoun} slot">+</button>` : ''}
           </div>
           ${realCount > 0 ? `<span class="psalm-split-counter" id="psalm-mini-counter">${state.psalmMiniSlideIndex + 1}/${slides.length}</span>` : ''}
         </div>
@@ -7300,7 +7915,7 @@ function renderPsalmSplitPanelHtml(song){
       <div class="psalm-split-body">
         ${isEditing ? `
           <div class="psalm-editor-wrap">
-            <textarea class="psalm-editor-textarea" id="psalm-lyrics-input" placeholder="Paste Psalm ${activeSlot+1} lyrics here...">${escapeHtml(slots[activeSlot] || '')}</textarea>
+            <textarea class="psalm-editor-textarea" id="psalm-lyrics-input" placeholder="Paste ${slotNoun} ${activeSlot+1} here...">${escapeHtml(slots[activeSlot] || '')}</textarea>
             <div class="psalm-editor-bar">
               <button type="button" class="psalm-mini-btn" id="psalm-btn-paste-clip">Paste</button>
               <button type="button" class="psalm-mini-btn is-primary" id="psalm-btn-save">Save</button>
@@ -7312,7 +7927,7 @@ function renderPsalmSplitPanelHtml(song){
               ? curSlide.lines.map(l => `<div class="psalm-mini-lyric">${escapeHtml(String(l).toUpperCase())}</div>`).join('')
               : (lyrics
                   ? `<div class="psalm-mini-empty"></div>`
-                  : `<div class="psalm-mini-empty">Tap Paste to add Psalm ${activeSlot+1} lyrics</div>`)}
+                  : `<div class="psalm-mini-empty">Tap Paste to add ${slotNoun} ${activeSlot+1}</div>`)}
           </div>
         `}
       </div>
@@ -7322,14 +7937,30 @@ function renderPsalmSplitPanelHtml(song){
 // (2026-07-13) use active visible Psalm slot for Psalm PPT; prev: body only
 function buildPptSlides(song, linesPerSlide){
   const maxLines = Math.max(1, Math.min(4, parseInt(linesPerSlide || state.pptLinesPerSlide || 2, 10) || 2));
+  // (2026-07-13) handle virtual Mass cue items & full Gospel/Homily/Creed/Prayers PPT flow; prev: song body only
+  if(song && !song._fromSplitPanel && song.isVirtualMassCue){
+    const pre = getPptMassPreSlides(song._pptPreCuePart || getPptItemPartKey(song));
+    if(pre.length > 0 && pre[pre.length - 1].isMidBlankSlide){
+      pre[pre.length - 1] = { section: '', lines: [], voices: [], isEndBlankSlide: true };
+    } else {
+      pre.push({ section: '', lines: [], voices: [], isEndBlankSlide: true });
+    }
+    return pre;
+  }
+  if(song && !song._fromSplitPanel && isPrayersOfFaithfulSong(song)){
+    return buildGospelPptSlides(song, maxLines);
+  }
   let srcBody = '';
-  if(isPsalmSong(song)){
+  // (2026-07-13) use raw split text for mini preview & active slot for Psalm/Prayers PPT; prev: overrode preview
+  if(song && song._fromSplitPanel){
+    srcBody = song.body || '';
+  } else if(hasSplitResponsePanel(song)){
     const slots = getPsalmSlots(song);
     const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
     const psalmText = (slots[activeSlot] || '').trim() || (song && song.psalmLyrics ? String(song.psalmLyrics).trim() : '');
     srcBody = psalmText || ((song && song.body) || '');
   } else {
-    srcBody = (state.pptSourceOverride === 'psalm' && song && song.psalmLyrics) ? song.psalmLyrics : ((song && song.body) || '');
+    srcBody = (state.pptSourceOverride === 'psalm' && song && song.psalmLyrics) ? song.psalmLyrics : getLiturgicalDialogueBodyForLang(song);
   }
   // (2026-07-13) skip Intro/Instrumental sections, note melodies & organist cues in PPT; prev: included all
   const isSkippedSecName = (sec)=> /^(?:intro|introduction|instrumental|interlude|outro|ad\s*-?\s*lib|solo|music\s*only|piano\s*solo|guitar\s*solo|organ\s*solo|ending\s*instrumental)(?:\s*\d*)?$/i.test(String(sec || '').trim());
@@ -7422,9 +8053,10 @@ function buildPptSlides(song, linesPerSlide){
     }
   }
   flushGroup();
+  const isAnyPsalmSong = !!(song && (isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')));
   if(slides.length === 0){
     slides.push({ section: '', lines: [cleanSongTitleForDisplay(song && song.title) || 'No lyrics'], voices: [null] });
-  } else if(!isPsalmSong(song) && song && song.title){
+  } else if(!(song && song._fromSplitPanel) && !hasSplitResponsePanel(song) && !isAnyPsalmSong && song && song.title){
     const rawTitle = cleanSongTitleForDisplay(song.title).replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
     const normStr = (s)=> String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
     const normTitle = normStr(rawTitle);
@@ -7448,8 +8080,24 @@ function buildPptSlides(song, linesPerSlide){
       if(!slides[0].section) slides[0].section = 'TITLE';
     }
   }
+  // (2026-07-13) prepend liturgical Mass response slides ONLY on the first song of Kyrie/Psalm/Lamb/Communion/Recessional; prev: none
+  if(song && !song._fromSplitPanel && !song.isVirtualMassCue){
+    let prePart = song._pptPreCuePart || '';
+    if(!prePart && typeof getPptSongList === 'function'){
+      const matched = getPptSongList().find(x => x.id === song.id && (!song._viewerMassPart || x._viewerMassPart === song._viewerMassPart));
+      if(matched && matched._pptPreCuePart) prePart = matched._pptPreCuePart;
+    }
+    if(prePart){
+      const preSlides = getPptMassPreSlides(prePart);
+      if(preSlides.length > 0){
+        slides.unshift(...preSlides);
+      }
+    }
+  }
   // (2026-07-13) append pure-black end slide after last lyric slide; prev: ended on lyrics
-  slides.push({ section: '', lines: [], voices: [], isEndBlankSlide: true });
+  if(!(song && song._fromSplitPanel)){
+    slides.push({ section: '', lines: [], voices: [], isEndBlankSlide: true });
+  }
   return slides;
 }
 
@@ -7841,14 +8489,14 @@ function openUploadPptLogoModal(kind){
   };
 }
 function renderPptOverlayHtml(song){
-  // (2026-07-13) clear any prior toasts or modals when entering PPT mode; prev: stayed visible
+  // (2026-07-13) guard PPT mode before clearing state.modal; prev: wiped viewer modals
+  if(state.viewerDisplayMode !== 'ppt' || !song) return '';
   state.modal = null;
   if(_activeToastTimer){ clearTimeout(_activeToastTimer); _activeToastTimer = null; }
   if(_activeToastEl){ _activeToastEl.remove(); _activeToastEl = null; }
   document.querySelectorAll('.toast, .modal-backdrop, .modal-bg, #ppt-mouse-guide-modal').forEach(el => el.remove());
-  if(state.viewerDisplayMode !== 'ppt' || !song) return '';
   // (2026-07-13) collect saved Psalm slots for PPT switcher (works for allseasonschoir too); prev: viewer only
-  const pptPsalmSlots = isPsalmSong(song) ? getPsalmSlots(song) : [];
+  const pptPsalmSlots = hasSplitResponsePanel(song) ? getPsalmSlots(song) : [];
   const pptSavedPsalms = pptPsalmSlots.map((txt, idx) => ({ idx, text: String(txt || '').trim() })).filter(x => x.text.length > 0);
   if(pptSavedPsalms.length > 0 && !pptSavedPsalms.some(x => x.idx === state.psalmActiveSlot)){
     state.psalmActiveSlot = pptSavedPsalms[0].idx;
@@ -7868,7 +8516,7 @@ function renderPptOverlayHtml(song){
   const songTitle = cleanSongTitleForDisplay(song.title);
   const sectionText = slide.section || '';
   const pct = slides.length > 1 ? ((state.pptSlideIndex + 1) / slides.length) * 100 : 100;
-  const songList = getViewerSongList();
+  const songList = getPptSongList();
   const currentIndex = songList.findIndex(s => s.id === song.id);
   const prevSong = currentIndex > 0 ? songList[currentIndex - 1] : null;
   const nextSong = currentIndex >= 0 && currentIndex < songList.length - 1 ? songList[currentIndex + 1] : null;
@@ -7930,7 +8578,7 @@ function renderPptOverlayHtml(song){
   const brandCls = state.pptBranding ? 'has-ppt-branding' : '';
   return `
     <!-- Full-screen PPT lyric overlay -->
-    <div class="ppt-presentation-overlay ${blankCls} ${cleanCls} ${brandCls} ${slide && slide.isEndBlankSlide ? 'is-end-blank-slide' : ''}" id="ppt-presentation-overlay" data-ppt-theme="${theme}" data-ppt-lines="${linesCount}" style="--ppt-brand-deep:${matchedDeep.deep};--ppt-brand-accent:${matchedDeep.accent};">
+    <div class="ppt-presentation-overlay ${blankCls} ${cleanCls} ${brandCls} ${slide && (slide.isEndBlankSlide || slide.isMidBlankSlide) ? 'is-end-blank-slide' : ''}" id="ppt-presentation-overlay" data-ppt-theme="${theme}" data-ppt-lines="${linesCount}" style="--ppt-brand-deep:${matchedDeep.deep};--ppt-brand-accent:${matchedDeep.accent};">
       <div class="ppt-inner-container" id="ppt-inner-container">
         <!-- (2026-07-13) place brand layer inside inner container so swipe-down moves everything together; prev: sibling -->
         <div class="ppt-brand-layer" aria-hidden="true">
@@ -8001,6 +8649,8 @@ function renderPptOverlayHtml(song){
           <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptBlanked ? 'is-active' : ''}" id="ppt-blank-btn" title="Blank / Blackout screen (B)">
             ${pptBlankIcon()}
           </button>
+          <!-- (2026-07-13) one-tap Bisaya/English Mass response switcher in PPT topbar; prev: none -->
+          <button type="button" class="ppt-ctrl-btn ppt-lang-btn" id="ppt-lang-toggle" title="Switch Mass Responses Language (Bisaya / English)">${getMassLang()==='english' ? 'ENG' : 'BIS'}</button>
           <button type="button" class="ppt-ctrl-btn ppt-icon-only-btn ${state.pptBranding ? 'is-active' : ''}" id="ppt-brand-toggle" title="Church Logos & Bookmark (Rear Thumb + Wheel Click)">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
           </button>
@@ -8027,15 +8677,16 @@ function renderPptOverlayHtml(song){
       <div id="ppt-song-swipe-pill" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:40;padding:7px 14px;border-radius:999px;background:rgba(17,19,24,0.88);border:1.5px solid rgba(255,255,255,0.22);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:0.2px;white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:border-color 140ms,color 140ms,background 140ms;"></div>
       <div class="ppt-slide-stage" id="ppt-slide-stage">
         <div class="ppt-slide-content ${state.pptSongEnterAnim === 'next' ? 'ppt-song-enter-next' : (state.pptSongEnterAnim === 'prev' ? 'ppt-song-enter-prev' : '')}" id="ppt-slide-content">
-          ${(isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide && !slide.isEndBlankSlide ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>' : ''}
+          ${slide && slide.isPrayerResponseSlide ? '<div class="ppt-psalm-label">Prayers of the Faithful:</div>' : ((isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && slide && !slide.isTitleSlide && !slide.isEndBlankSlide && !slide.isMidBlankSlide && !slide.isMassResponseSlide ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>' : '')}
           ${slide.lines.map((l, idx) => {
             const v = slide.voices && slide.voices[idx];
             const tCls = (slide.isTitleSlide ? ' ppt-title-slide-line' : '') + (slide.isPriestSlide ? ' ppt-priest-line' : '');
-            const html = slide.isTitleSlide
+            const html = (slide.isTitleSlide || slide.isHomilySlide)
               ? escapeHtml(String(l).toUpperCase())
               : renderInlineVoiceHtml(l, v, (chunk)=> escapeHtml(chunk.toUpperCase()), false);
             return `<div class="ppt-lyric-line${tCls}">${html}</div>`;
           }).join('')}
+          ${slide && slide.isHomilySlide ? `<div class="ppt-homily-sub">${escapeHtml(slide.homilySub || getHomilyPresider())}</div>` : ''}
         </div>
       </div>
       <!-- (2026-07-13) draggable Messenger-style floating Prev/Next pill; prev: none -->
@@ -8251,20 +8902,25 @@ function wirePptOverlayEvents(song){
     const prevBtn = document.getElementById('ppt-prev-btn');
     const nextBtn = document.getElementById('ppt-next-btn');
 
-    // (2026-07-13) toggle pure-black trailing end slide & skip psalm label on it; prev: lyrics only
-    overlay.classList.toggle('is-end-blank-slide', !!(slide && slide.isEndBlankSlide));
-    const psalmLabelHtml = (isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && !slide.isTitleSlide && !slide.isEndBlankSlide
-      ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>'
+    // (2026-07-13) pure-black class for mid & end blanks + Homily subtitle & scoped Prayers/Psalm labels; prev: end blank only
+    overlay.classList.toggle('is-end-blank-slide', !!(slide && (slide.isEndBlankSlide || slide.isMidBlankSlide)));
+    const psalmLabelHtml = slide && slide.isPrayerResponseSlide
+      ? '<div class="ppt-psalm-label">Prayers of the Faithful:</div>'
+      : ((isPsalmSong(song) || (Array.isArray(song.massParts) && song.massParts.some(p => /psalm|salmo/i.test(p))) || /\b(salmo|psalm)\b/i.test(song.title || '')) && slide && !slide.isTitleSlide && !slide.isEndBlankSlide && !slide.isMidBlankSlide && !slide.isMassResponseSlide
+        ? '<div class="ppt-psalm-label">Responsorial Psalm:</div>'
+        : '');
+    const homilySubHtml = (slide && slide.isHomilySlide)
+      ? `<div class="ppt-homily-sub">${escapeHtml(slide.homilySub || getHomilyPresider())}</div>`
       : '';
     // (2026-07-13) render uppercase lyrics with start & mid-line Men/Women spans; prev: whole-line only
     content.innerHTML = psalmLabelHtml + slide.lines.map((l, idx) => {
       const v = slide.voices && slide.voices[idx];
       const tCls = (slide.isTitleSlide ? ' ppt-title-slide-line' : '') + (slide.isPriestSlide ? ' ppt-priest-line' : '');
-      const html = slide.isTitleSlide
+      const html = (slide.isTitleSlide || slide.isHomilySlide)
         ? escapeHtml(String(l).toUpperCase())
         : renderInlineVoiceHtml(l, v, (chunk)=> escapeHtml(chunk.toUpperCase()), false);
       return `<div class="ppt-lyric-line${tCls}">${html}</div>`;
-    }).join('');
+    }).join('') + homilySubHtml;
     if(sectionEl) sectionEl.textContent = (slide.section || '') + (anchors.length > 0 ? ' ▾' : '');
     if(previewEl){
       previewEl.textContent = nextPreviewText ? 'NEXT: ' + nextPreviewText : '';
@@ -8272,12 +8928,12 @@ function wirePptOverlayEvents(song){
     }
     if(counterEl) counterEl.textContent = `${state.pptSlideIndex + 1} / ${slides.length}`;
     if(fillEl) fillEl.style.width = `${(slides.length > 1 ? ((state.pptSlideIndex + 1) / slides.length) * 100 : 100).toFixed(1)}%`;
-    if(prevBtn) prevBtn.disabled = state.pptSlideIndex <= 0;
-    if(nextBtn) nextBtn.disabled = state.pptSlideIndex >= slides.length - 1;
+    if(prevBtn) prevBtn.disabled = state.pptSlideIndex <= 0 && !prevSong;
+    if(nextBtn) nextBtn.disabled = state.pptSlideIndex >= slides.length - 1 && !nextSong;
     const fPrev = document.getElementById('ppt-float-prev');
     const fNext = document.getElementById('ppt-float-next');
-    if(fPrev) fPrev.disabled = state.pptSlideIndex <= 0;
-    if(fNext) fNext.disabled = state.pptSlideIndex >= slides.length - 1;
+    if(fPrev) fPrev.disabled = state.pptSlideIndex <= 0 && !prevSong;
+    if(fNext) fNext.disabled = state.pptSlideIndex >= slides.length - 1 && !nextSong;
     rebuildSectionJumpBar();
     fitPptSlideText();
     if(shouldPersist) persistSongPptState(false);
@@ -8288,7 +8944,7 @@ function wirePptOverlayEvents(song){
     if(nextIdx < 0 || nextIdx >= slides.length || nextIdx === state.pptSlideIndex) return;
     state.pptSlideIndex = nextIdx;
     // (2026-07-13) sync Psalm mini slide index on slide nav; prev: unsynced
-    if(isPsalmSong(song)) state.psalmMiniSlideIndex = nextIdx;
+    if(hasSplitResponsePanel(song)) state.psalmMiniSlideIndex = nextIdx;
     syncSlideView(true);
     resetPptInactivityTimer();
   };
@@ -8341,7 +8997,7 @@ function wirePptOverlayEvents(song){
     // (2026-07-13) persist per-device lines on exit/switch; prev: shared field
     setSongPptLines(song, state.pptLinesPerSlide);
     // (2026-07-13) persist Psalm mini slide index on exit; prev: unsynced
-    if(isPsalmSong(song)) state.psalmMiniSlideIndex = state.pptSlideIndex;
+    if(hasSplitResponsePanel(song)) state.psalmMiniSlideIndex = state.pptSlideIndex;
     persistSongPptState(true);
     notifyNativePptActive(false);
     window.__cbpPptSideBtn = null;
@@ -8400,11 +9056,25 @@ function wirePptOverlayEvents(song){
       renderViewer();
       return;
     }
+    // (2026-07-13) exit PPT from virtual Mass cue cleanly to nearest real song or list; prev: empty viewer
+    if(song && song.isVirtualMassCue){
+      const realList = getViewerSongList();
+      if(realList.length > 0){
+        state.currentId = realList[0].id;
+        state.viewerDisplayMode = state.pptReturnMode || 'chords';
+        renderViewer();
+      } else {
+        state.viewerDisplayMode = 'chords';
+        state.view = 'list';
+        renderListView();
+      }
+      return;
+    }
     state.viewerDisplayMode = state.pptReturnMode || 'chords';
     renderViewer();
   };
 
-  const songList = getViewerSongList();
+  const songList = getPptSongList();
   const currentIndex = songList.findIndex(s => s.id === song.id);
   const prevSong = currentIndex > 0 ? songList[currentIndex - 1] : null;
   const nextSong = currentIndex >= 0 && currentIndex < songList.length - 1 ? songList[currentIndex + 1] : null;
@@ -8494,7 +9164,7 @@ function wirePptOverlayEvents(song){
 
   // (2026-07-13) switch between saved Psalm slots in PPT via pills or swipe; prev: viewer only
   const getSavedPptPsalmIndices = ()=>{
-    if(!isPsalmSong(song)) return [];
+    if(!hasSplitResponsePanel(song)) return [];
     return getPsalmSlots(song).map((txt, idx) => ({ idx, text: String(txt || '').trim() })).filter(x => x.text.length > 0).map(x => x.idx);
   };
   const switchPptPsalmSlot = (targetSlotIdx)=>{
@@ -8502,8 +9172,15 @@ function wirePptOverlayEvents(song){
     if(!saved.includes(targetSlotIdx) || targetSlotIdx === state.psalmActiveSlot) return false;
     state.psalmActiveSlot = targetSlotIdx;
     state.psalmMiniSlideIndex = 0;
-    state.pptSlideIndex = 0;
     slides = buildPptSlides(song, state.pptLinesPerSlide);
+    // (2026-07-13) jump directly to Psalm/Prayer lyrics when switching P1-P10 or R1-R10 in PPT; prev: slide 0
+    if(isPrayersOfFaithfulSong(song)){
+      const prIdx = slides.findIndex(sl => sl && sl.isPrayerResponseSlide);
+      state.pptSlideIndex = prIdx >= 0 ? prIdx : 0;
+    } else {
+      const psIdx = slides.findIndex(sl => sl && !sl.isMassResponseSlide && !sl.isMidBlankSlide && !sl.isEndBlankSlide);
+      state.pptSlideIndex = psIdx >= 0 ? psIdx : 0;
+    }
     const pPicker = document.getElementById('ppt-psalm-picker');
     if(pPicker){
       pPicker.querySelectorAll('[data-ppt-psalm-slot]').forEach(b => {
@@ -8523,8 +9200,8 @@ function wirePptOverlayEvents(song){
     if(nextPos < 0 || nextPos >= saved.length) return false;
     return switchPptPsalmSlot(saved[nextPos]);
   };
-  // (2026-07-13) unified slide step that walks across all saved Psalms (P1..P5) on tap/click/wheel; prev: slide only
-  const pptStepSlide = (dir, allowEndNextSong = true)=>{
+  // (2026-07-13) step seamlessly across slides, saved Psalms & prev/next songs/cues; prev: stopped at song ends
+  const pptStepSlide = (dir, allowSongBoundary = true)=>{
     if(dir > 0){
       const saved = getSavedPptPsalmIndices();
       const hasNextPsalm = saved.length > 1 && saved.indexOf(state.psalmActiveSlot) < saved.length - 1;
@@ -8533,14 +9210,18 @@ function wirePptOverlayEvents(song){
         stepPptPsalmSlot(1);
         return;
       }
-      if(allowEndNextSong && slides[state.pptSlideIndex] && slides[state.pptSlideIndex].isEndBlankSlide && nextSong){
-        switchPptSong(nextSong, -1, 'next');
+      if(allowSongBoundary && nextSong && ((slides[state.pptSlideIndex] && slides[state.pptSlideIndex].isEndBlankSlide) || state.pptSlideIndex >= slides.length - 1)){
+        switchPptSong(nextSong, 0, 'next');
         return;
       }
       if(state.pptSlideIndex < slides.length - 1) goToSlide(state.pptSlideIndex + 1);
     } else if(dir < 0){
-      if(state.pptSlideIndex > 0) goToSlide(state.pptSlideIndex - 1);
-      else stepPptPsalmSlot(-1);
+      if(state.pptSlideIndex > 0){
+        goToSlide(state.pptSlideIndex - 1);
+      } else if(!stepPptPsalmSlot(-1) && allowSongBoundary && prevSong){
+        const prevSlides = buildPptSlides(prevSong, getSongPptLines(prevSong));
+        switchPptSong(prevSong, Math.max(0, prevSlides.length - 1), 'prev');
+      }
     }
   };
   const pptPsalmPicker = document.getElementById('ppt-psalm-picker');
@@ -8566,6 +9247,18 @@ function wirePptOverlayEvents(song){
     const bBtn = document.getElementById('ppt-brand-toggle');
     if(bBtn) bBtn.classList.toggle('is-active', state.pptBranding);
     fitPptSlideText();
+  };
+  // (2026-07-13) wire live Bisaya/English language switch inside PPT topbar; prev: none
+  const pptLangBtn = document.getElementById('ppt-lang-toggle');
+  if(pptLangBtn) pptLangBtn.onclick = (e)=>{
+    e.stopPropagation(); pptLangBtn.blur();
+    const nextLang = getMassLang() === 'english' ? 'bisaya' : 'english';
+    setMassLang(nextLang);
+    pptLangBtn.textContent = nextLang === 'english' ? 'ENG' : 'BIS';
+    slides = buildPptSlides(song, state.pptLinesPerSlide);
+    if(state.pptSlideIndex >= slides.length) state.pptSlideIndex = Math.max(0, slides.length - 1);
+    syncSlideView(false);
+    showPptSpeedHud('Mass: ' + (nextLang === 'english' ? 'English' : 'Bisaya'));
   };
   const brandToggleBtn = document.getElementById('ppt-brand-toggle');
   if(brandToggleBtn) brandToggleBtn.onclick = (e)=>{
@@ -9302,12 +9995,13 @@ function wirePptOverlayEvents(song){
   window._pptKeyHandler = (e)=>{
     if(state.viewerDisplayMode !== 'ppt') return;
     const k = e.key;
+    // (2026-07-13) route Arrow/Space/Page keys through pptStepSlide across songs & cues; prev: goToSlide only
     if(k === 'ArrowRight' || k === 'ArrowDown' || k === ' ' || k === 'PageDown'){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      goToSlide(state.pptSlideIndex + 1);
+      pptStepSlide(1, true);
     } else if(k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp'){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      goToSlide(state.pptSlideIndex - 1);
+      pptStepSlide(-1, true);
     } else if(k === 'BrowserBack' || k === 'GoBack'){
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
       if(prevSong) switchPptSong(prevSong, 0, 'prev');
@@ -10043,6 +10737,16 @@ function renderViewer(){
     const mp = targetEl?.dataset?.mp || state.selectedViewerMassPart;
     openCueEditor(mp);
   };
+  // (2026-07-13) wire viewer cue card BIS/ENG toggle; prev: none
+  document.querySelectorAll('[data-toggle-mass-lang]').forEach(btn=>{
+    btn.onclick = (e)=>{
+      e.stopPropagation();
+      const next = getMassLang() === 'english' ? 'bisaya' : 'english';
+      setMassLang(next);
+      renderViewer();
+      showToast('Mass cues & responses: ' + (next === 'english' ? 'English' : 'Bisaya'));
+    };
+  });
   document.querySelectorAll('#btn-open-cue-editor, .btn-open-cue-editor').forEach(btn=>{
     btn.onclick = (e)=>{
       e.preventDefault();
@@ -10136,12 +10840,31 @@ function renderViewer(){
         if(span && !isNaN(nIdx)) span.textContent = spellNote(nIdx, preferFlat);
       }
     });
+    // (2026-07-13) play cue chords when piano/chord tray is open instead of opening diagram; prev: always diagram
     document.querySelectorAll('.cue-chord-row[data-base-chords]').forEach(row=>{
       const base = row.getAttribute('data-base-chords') || '';
       const transposed = transposeSpacedChordLine(base, semis, preferFlat);
       row.innerHTML = renderChordLine('>' + transposed);
       row.querySelectorAll('.chord-tok').forEach(el=>{
-        el.onclick = ()=>{ state.modal = {type:'chord', chord: el.dataset.chord}; renderViewer(); };
+        el.onpointerdown = (e)=>{
+          const ch = el.dataset.chord;
+          if(!ch) return;
+          const isPlayMode = state.showStickyPiano && (state.stickyTrayMode === 'piano' || (state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'));
+          if(isPlayMode){
+            e.stopPropagation();
+            playPianoChord(ch);
+            const r = document.getElementById('sticky-piano-readout');
+            if(r) r.textContent = ch;
+          }
+        };
+        el.onclick = (e)=>{
+          const ch = el.dataset.chord;
+          if(!ch) return;
+          const isPlayMode = state.showStickyPiano && (state.stickyTrayMode === 'piano' || (state.stickyTrayMode === 'chords' && state.chordTapAction !== 'diagram'));
+          if(isPlayMode){ e.stopPropagation(); return; }
+          state.modal = {type:'chord', chord: ch};
+          renderViewer();
+        };
       });
     });
   };
@@ -11020,8 +11743,8 @@ function renderViewer(){
     });
   }
 
-  // (2026-07-13) wire Psalm split-screen paste, swipe & resize; prev: none
-  if(isPsalmSong(song)){
+  // (2026-07-13) wire Psalm & Prayers of the Faithful split-screen controls; prev: Psalm only
+  if(hasSplitResponsePanel(song)){
     const slots = getPsalmSlots(song);
     const activeSlot = (state.psalmActiveSlot >= 0 && state.psalmActiveSlot < slots.length) ? state.psalmActiveSlot : 0;
     const savePsalmLyrics = (txt)=>{
@@ -11029,6 +11752,10 @@ function renderViewer(){
       nextSlots[activeSlot] = txt;
       song.psalmSlots = nextSlots;
       if(activeSlot === 0) song.psalmLyrics = txt;
+      // (2026-07-13) also sync Prayers of the Faithful edits into song.body; prev: psalmSlots only
+      if(isPrayersOfFaithfulSong(song) && String(txt || '').trim()){
+        song.body = applyPrayerResponseToBody(song.body || '', txt);
+      }
       const idx = state.songs.findIndex(s => s.id === song.id);
       if(idx >= 0) state.songs[idx] = song;
       Store.saveSong(song).catch(()=>{});
@@ -11202,7 +11929,7 @@ function renderViewer(){
       const syncMini = ()=>{
         const nextSlots = getPsalmSlots(song);
         const nextLyrics = (nextSlots[activeSlot] || '').trim();
-        const nextSlides = nextLyrics ? buildPptSlides({ title: song.title, body: nextLyrics }, state.psalmMiniLines || 2) : [];
+        const nextSlides = nextLyrics ? buildPptSlides({ title: song.title, body: nextLyrics, _fromSplitPanel: true }, state.psalmMiniLines || 2) : [];
         const nextCur = nextSlides[state.psalmMiniSlideIndex];
         const counterEl = document.getElementById('psalm-mini-counter');
         if(counterEl) counterEl.textContent = `${state.psalmMiniSlideIndex + 1}/${nextSlides.length}`;
@@ -11584,6 +12311,8 @@ function stopMetronome(){ state.metronomeOn=false; clearInterval(metroTimer); }
    the underlying view is left untouched in the DOM the whole time,
    so closing it is instant with no re-render flicker. */
 function mountEditorOverlay(){
+  // (2026-07-13) mark body.is-editor-open so FAB & clock pill hide cleanly; prev: overlapped Save
+  document.body.classList.add('is-editor-open');
   let overlay = document.getElementById('editor-overlay');
   if(!overlay){
     overlay = document.createElement('div');
@@ -11596,11 +12325,12 @@ function mountEditorOverlay(){
 }
 function closeEditorOverlay(afterClose){
   const overlay = document.getElementById('editor-overlay');
-  if(!overlay){ if(afterClose) afterClose(); return; }
+  if(!overlay){ document.body.classList.remove('is-editor-open'); if(afterClose) afterClose(); return; }
   overlay.style.pointerEvents = 'none';
   overlay.classList.remove('in');
   setTimeout(()=>{
     overlay.remove();
+    document.body.classList.remove('is-editor-open');
     if(afterClose) afterClose();
   }, 340);
 }
@@ -11632,9 +12362,22 @@ function openEditor(id, cameFrom){
   const isPersonalDraft = song ? isPersonalSong(song) : (state.libraryMode === 'personal');
   const defaultCats = (!state.filterMassPart && !state.filterFlag && !state.filterSetlistId && state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites' && state.filterCat !== 'Uncategorized') ? [state.filterCat] : [];
   const defaultMassParts = (!isPersonalDraft && state.filterMassPart) ? [state.filterMassPart] : [];
+  // (2026-07-13) default new song flag color from opened folder theme; prev: unset flag
+  let defaultFlag = state.filterFlag || undefined;
+  if(!defaultFlag && defaultCats.length > 0){
+    const ftKey = getFolderTheme(defaultCats[0]).key;
+    const mappedFlag = ftKey === 'gold' ? 'yellow' : ftKey;
+    if(SONG_FLAGS.some(f => f.key === mappedFlag)) defaultFlag = mappedFlag;
+  } else if(!defaultFlag && state.filterSetlistId){
+    const activeSl = (state.setlists || []).find(sl => String(sl.id) === String(state.filterSetlistId));
+    if(activeSl && activeSl.color){
+      const mappedFlag = activeSl.color === 'gold' ? 'yellow' : activeSl.color;
+      if(SONG_FLAGS.some(f => f.key === mappedFlag)) defaultFlag = mappedFlag;
+    }
+  }
   state.editingDraft = song ? {...song, introMelody: song.introMelody || ''} : {
     id: uid(), library: isPersonalDraft ? 'personal' : 'mass', title:'', artist:'', key:'C', capo:0, tempo:90, timeSig:'4/4', style:'', instrument:'',
-    introMelody: '', categories: defaultCats, massParts: defaultMassParts, favorite:false, transposeOffset:0, dateAdded: Date.now(), body:''
+    introMelody: '', categories: defaultCats, massParts: defaultMassParts, flag: defaultFlag, favorite:false, transposeOffset:0, dateAdded: Date.now(), body:''
   };
   if(!state.editingDraft.categories){
     state.editingDraft.categories = state.editingDraft.category ? [state.editingDraft.category] : [];
@@ -12000,8 +12743,17 @@ function renderEditor(){
       el.style.color = nowSel ? ct.accent : '';
     };
   });
+  // (2026-07-13) track manual edits so live title auto-detect respects user overrides; prev: none
+  let mpManuallyEdited = isExisting || (d.massParts && d.massParts.length > 0);
+  let artistManuallyEdited = isExisting || !!((d.artist || '').trim());
+  const fArtistEl = document.getElementById('f-artist');
+  if(fArtistEl){
+    fArtistEl.addEventListener('input', ()=>{ artistManuallyEdited = !!fArtistEl.value.trim(); });
+    fArtistEl.addEventListener('change', ()=>{ artistManuallyEdited = !!fArtistEl.value.trim(); });
+  }
   document.querySelectorAll('.mp-toggle').forEach(el=>{
     el.onclick = ()=>{
+      mpManuallyEdited = true;
       const c = el.dataset.mp;
       d.massParts = d.massParts || [];
       const idx = d.massParts.indexOf(c);
@@ -12010,7 +12762,7 @@ function renderEditor(){
       if(d.massParts.length>0) document.getElementById('mp-toggle-wrap').classList.remove('invalid');
     };
   });
-  // (2026-07-13) enforce uppercase on title & wire artist autocomplete; prev: plain input
+  // (2026-07-13) uppercase title + live auto-detect author & mass part chips; prev: uppercase only
   const fTitle = document.getElementById('f-title');
   if(fTitle){
     fTitle.addEventListener('input', (e)=>{
@@ -12018,7 +12770,33 @@ function renderEditor(){
       const end = fTitle.selectionEnd;
       fTitle.value = fTitle.value.toUpperCase();
       fTitle.setSelectionRange(start, end);
-      if(e.target.value.trim()) document.getElementById('field-title').classList.remove('invalid');
+      const rawTitle = fTitle.value.trim();
+      if(rawTitle) document.getElementById('field-title').classList.remove('invalid');
+      // Auto-detect composer (e.g. "th mass" -> Fr. Rudy Villanueva)
+      if(!isPersonalDraft && fArtistEl && !artistManuallyEdited){
+        const inferredArtist = inferSongArtist(rawTitle, '');
+        if(inferredArtist){
+          fArtistEl.value = inferredArtist;
+          d.artist = inferredArtist;
+        }
+      }
+      // Auto-detect mass part chip from title
+      if(!isPersonalDraft && !mpManuallyEdited){
+        let inferredParts = inferMassPartFromGsmaTitle(rawTitle);
+        if(inferredParts.length === 0 && rawTitle){
+          const lowerT = rawTitle.toLowerCase();
+          const matchedCustom = (state.massParts || []).find(mp => mp && mp !== 'Other' && lowerT.includes(mp.toLowerCase()));
+          if(matchedCustom) inferredParts = [matchedCustom];
+        }
+        if(inferredParts.length > 0){
+          d.massParts = inferredParts.slice();
+          document.querySelectorAll('.mp-toggle').forEach(chip=>{
+            chip.classList.toggle('selected', d.massParts.includes(chip.dataset.mp));
+          });
+          const mpWrap = document.getElementById('mp-toggle-wrap');
+          if(mpWrap) mpWrap.classList.remove('invalid');
+        }
+      }
     });
   }
   // (2026-07-13) artist input is directly editable by default; prev: dropdown wiring
@@ -12101,10 +12879,55 @@ function renderEditor(){
     bodyBackdrop.scrollLeft = bodyEl.scrollLeft;
   };
   renderChordEditorBackdrop();
-  bodyEl.addEventListener('scroll', ()=>{
-    if(bodyBackdrop){
-      bodyBackdrop.scrollTop = bodyEl.scrollTop;
-      bodyBackdrop.scrollLeft = bodyEl.scrollLeft;
+  // (2026-07-13) keep backdrop height/scroll pixel-locked to #f-body; prev: drifted on resize/selection
+  const syncBackdropMetrics = ()=>{
+    if(!bodyBackdrop) return;
+    bodyBackdrop.style.height = bodyEl.offsetHeight + 'px';
+    bodyBackdrop.scrollTop = bodyEl.scrollTop;
+    bodyBackdrop.scrollLeft = bodyEl.scrollLeft;
+  };
+  syncBackdropMetrics();
+  if(typeof ResizeObserver !== 'undefined'){
+    try{ new ResizeObserver(syncBackdropMetrics).observe(bodyEl); }catch(e){}
+  }
+  bodyEl.addEventListener('scroll', syncBackdropMetrics);
+  // (2026-07-13) auto-prefix > on pasted plain chord lines in #f-body; prev: pasted as white lyrics
+  bodyEl.addEventListener('paste', (e)=>{
+    const rawPaste = e.clipboardData && e.clipboardData.getData('text/plain');
+    if(!rawPaste || !rawPaste.trim()) return;
+    const pasteLines = rawPaste.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const isPlainChordCandidate = (ln)=>{
+      const tr = ln.trim();
+      if(!tr || tr.startsWith('>') || tr.startsWith('<>')) return false;
+      if(/^[=\-_]{3,}$/.test(tr) || /^\[.+\]$/.test(tr) || /^\(.+\)$/.test(tr)) return false;
+      if(/^(Intro|Verse|Chorus|Bridge|Outro|Pre-Chorus|Interlude|Ending|Refrain|Coda|Tag|Instrumental)[\s:0-9IVX.]*$/i.test(tr)) return false;
+      if(isMelodyNoteLine(tr)) return false;
+      const toks = tr.split(/\s+/).filter(Boolean);
+      if(toks.length === 0) return false;
+      const realCh = toks.filter(isRealChordToken).length;
+      const chordish = toks.filter(tokenLooksLikeChord).length;
+      if(realCh === 0) return false;
+      if(toks.length === 1 && toks[0] === 'A') return /^\s+A|A\s+$/.test(ln) || pasteLines.length > 1;
+      return (chordish / toks.length) >= 0.6;
+    };
+    let autoCount = 0;
+    const formattedLines = pasteLines.map((ln, idx)=>{
+      if(isPlainChordCandidate(ln)){
+        // Avoid false positive on standalone "A" if no other chord lines exist in this paste
+        if(ln.trim() === 'A' && pasteLines.filter((x, j) => j !== idx && isPlainChordCandidate(x)).length === 0) return ln;
+        autoCount++;
+        return '>' + ln;
+      }
+      return ln;
+    });
+    if(autoCount > 0){
+      e.preventDefault();
+      const formatted = formattedLines.join('\n');
+      insertAtCursor(bodyEl, formatted);
+      renderChordEditorBackdrop();
+      syncBackdropMetrics();
+      if(!keyManuallyEdited) runAutoKeyDetect(false);
+      showToast('Auto-formatted ' + autoCount + ' chord line' + (autoCount === 1 ? '' : 's'));
     }
   });
   bodyEl.addEventListener('input', ()=>{
@@ -13290,6 +14113,25 @@ function renderSettingsView() {
         })()}
       </div>
 
+      <!-- (2026-07-13) Mass responses language (Bisaya/English) & Homily presider settings; prev: none -->
+      <div class="letter-divider">MASS RESPONSES &amp; HOMILY (PPT &amp; CUES)</div>
+      <div class="settings-card" style="background:var(--bg-elev);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:18px;">
+        <!-- (2026-07-13) compact sliding Bisaya/English toggle in Settings; prev: two large buttons -->
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+          <div style="min-width:0;">
+            <div style="font-size:13.5px;font-weight:700;color:var(--text);">Responses &amp; Cues Language</div>
+            <div style="font-size:11.5px;color:var(--text-dim);margin-top:2px;">Mass Part names stay in English</div>
+          </div>
+          <div class="mass-lang-toggle" id="settings-mass-lang-toggle" data-lang="${getMassLang()==='english'?'english':'bisaya'}" role="group" aria-label="Mass responses language">
+            <span class="mass-lang-thumb" aria-hidden="true"></span>
+            <button type="button" class="mass-lang-opt" data-lang-opt="bisaya">Bisaya</button>
+            <button type="button" class="mass-lang-opt" data-lang-opt="english">English</button>
+          </div>
+        </div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--text-dim);letter-spacing:0.4px;text-transform:uppercase;margin-bottom:6px;">Homily Slide Subtitle (Presider)</div>
+        <input type="text" class="input" id="input-homily-presider" value="${escapeHtml(getHomilyPresider())}" placeholder="Presided by Rev. Fr. ..." style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;background:var(--bg-elev2);border:1px solid var(--line);color:var(--text);font-size:13px;" />
+      </div>
+
       <!-- Display & Battery Optimization -->
       <div class="letter-divider">SCREEN WAKE LOCK (STAGE & BATTERY)</div>
       <div class="settings-card" style="background:var(--bg-elev);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:18px;">
@@ -13388,6 +14230,22 @@ function renderSettingsView() {
   if(btnDark) btnDark.onclick = ()=>{ setTheme('dark'); renderSettingsView(); };
   if(btnLight) btnLight.onclick = ()=>{ setTheme('light'); renderSettingsView(); };
 
+  // (2026-07-13) wire sliding Bisaya/English pill toggle in Settings; prev: two separate buttons
+  const settingsLangToggle = document.getElementById('settings-mass-lang-toggle');
+  if(settingsLangToggle){
+    settingsLangToggle.querySelectorAll('[data-lang-opt]').forEach(btn=>{
+      btn.onclick = (e)=>{
+        e.stopPropagation();
+        const nextLang = btn.dataset.langOpt;
+        if(getMassLang() === nextLang) return;
+        setMassLang(nextLang);
+        settingsLangToggle.setAttribute('data-lang', nextLang);
+        showToast('Mass responses: ' + (nextLang === 'english' ? 'English' : 'Bisaya'));
+      };
+    });
+  }
+  const presInp = document.getElementById('input-homily-presider');
+  if(presInp) presInp.oninput = (e)=>{ setHomilyPresider(e.target.value); };
   document.querySelectorAll('input[name="opt_wake_lock"]').forEach(el=>{
     el.onchange = (e)=>{
       try{ localStorage.setItem('cbp_keep_screen', e.target.value); }catch(err){}
@@ -14570,22 +15428,35 @@ function modalHtml(){
             </h3>
             <button class="icon-btn" id="modal-x" style="width:28px;height:28px;flex-shrink:0;">${iconClose()}</button>
           </div>
-          <!-- (2026-07-13) only hide delete for lit dialogues; prev: all Misal Romano -->
-          <!-- (2026-07-13) move Duplicate left of Exclude row; prev: top row -->
-          <div style="display:flex;gap:10px;margin-bottom:10px;">
-            <button class="btn btn-secondary" id="ctx-edit" style="flex:1;">Edit song</button>
-            ${isUndeletableDialogue(song) ? '' : `
-              <button class="btn btn-danger" id="${isSetlistContext ? 'ctx-remove-setlist' : 'ctx-delete'}">
-                ${isSetlistContext ? 'Remove from setlist' : 'Delete'}
-              </button>
-            `}
-          </div>
-          <div style="display:flex;gap:8px;margin-bottom:14px;">
-            <button class="btn btn-secondary" id="ctx-duplicate" style="flex:0 0 auto;min-height:42px;padding:10px 14px;">Duplicate</button>
-            <button class="btn ${isExcluded?'btn-primary':'btn-secondary'}" id="ctx-toggle-exclude" style="flex:1;min-height:42px;padding:10px;">
-              ${isExcluded ? `Include in "${escapeHtml(scopeLabel)}" Swipe Order` : `Exclude (Skip on Swipe in "${escapeHtml(scopeLabel)}")`}
-            </button>
-          </div>
+          <!-- (2026-07-13) icon action grid prioritizing Remove from Folder + compact Delete; prev: big Delete -->
+          ${(()=>{
+            const inActiveFolder = !isSetlistContext && state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites' && state.filterCat !== 'Uncategorized' && (song.categories || []).includes(state.filterCat);
+            const icEdit = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+            const icDup = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+            const icRmFolder = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="9" y1="14" x2="15" y2="14"/></svg>';
+            const icSkip = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>';
+            const icTrash = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+            // (2026-07-13) uniform 50/50 2-column grid with aligned 40px buttons; prev: uneven flex ratios
+            const hasRemoveBtn = inActiveFolder || isSetlistContext;
+            return `
+              <div class="ctx-action-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;width:100%;box-sizing:border-box;">
+                ${inActiveFolder ? `
+                  <button class="btn btn-secondary" id="ctx-remove-folder" title="Remove from ${escapeHtml(state.filterCat)}" style="flex:none;width:100%;min-width:0;height:40px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;border-color:rgba(251,191,36,0.45);color:#fbbf24;background:rgba(251,191,36,0.08);">${icRmFolder}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Remove</span></button>
+                ` : (isSetlistContext ? `
+                  <button class="btn btn-secondary" id="ctx-remove-setlist" title="Remove from setlist" style="flex:none;width:100%;min-width:0;height:40px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;border-color:rgba(251,191,36,0.45);color:#fbbf24;background:rgba(251,191,36,0.08);">${icRmFolder}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Remove</span></button>
+                ` : '')}
+                <button class="btn btn-secondary" id="ctx-edit" style="${hasRemoveBtn ? '' : 'grid-column:1 / -1;'}flex:none;width:100%;min-width:0;height:40px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;">${icEdit}<span>Edit</span></button>
+                <button class="btn ${isExcluded?'btn-primary':'btn-secondary'}" id="ctx-toggle-exclude" title="${isExcluded ? 'Include' : 'Skip on Swipe'} in ${escapeHtml(scopeLabel)}" style="flex:none;width:100%;min-width:0;height:40px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;">
+                  ${icSkip}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isExcluded ? 'Include' : 'Skip on Swipe'}</span>
+                </button>
+                <div style="display:flex;gap:8px;width:100%;min-width:0;">
+                  <button class="btn btn-secondary" id="ctx-duplicate" title="Duplicate song" style="flex:1;min-width:0;height:40px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;">${icDup}<span>Copy</span></button>
+                  ${isUndeletableDialogue(song) ? '' : `
+                    <button class="btn btn-danger" id="ctx-delete" title="Move song to Trash" aria-label="Delete song" style="flex:0 0 40px;width:40px;height:40px;padding:0;display:inline-flex;align-items:center;justify-content:center;opacity:0.88;">${icTrash}</button>
+                  `}
+                </div>
+              </div>`;
+          })()}
           <div class="field" style="margin-bottom:14px;">
             <label style="display:flex;align-items:center;justify-content:space-between;">
               <span>Song Flag</span>
@@ -15010,7 +15881,17 @@ function modalHtml(){
       return isSongMatchingMassPart(s, targetMp);
     });
 
+    // (2026-07-13) add folder filter chips inside masspart-picker modal; prev: search only
+    const activePickFolder = state.modal.folder || 'All';
+    const mpFolderChipsHtml = ['All', 'Favorites', ...(state.categories || [])].map(cat => {
+      const isAct = activePickFolder === cat;
+      const ft = (cat === 'All' || cat === 'Favorites') ? { swatch: 'var(--accent)', accent: 'var(--accent)', dim: 'var(--accent-dim)' } : getFolderTheme(cat);
+      const st = isAct ? `background:${ft.dim};border-color:${ft.accent};color:${ft.accent};` : `border-color:rgba(255,255,255,0.14);`;
+      return `<button type="button" class="chip ${isAct ? 'active' : ''}" data-mp-picker-folder="${escapeHtml(cat)}" style="flex-shrink:0;${st}"><span class="chip-dot" style="background:${ft.swatch};"></span>${escapeHtml(cat)}</button>`;
+    }).join('');
     const displaySongs = allMatching.filter(s => {
+      if(activePickFolder === 'Favorites' && !s.favorite) return false;
+      if(activePickFolder !== 'All' && activePickFolder !== 'Favorites' && !(s.categories || []).includes(activePickFolder)) return false;
       if(!q) return true;
       return (s.title || '').toLowerCase().includes(q) || (s.artist || '').toLowerCase().includes(q) || (s.key || '').toLowerCase().includes(q);
     });
@@ -15062,6 +15943,10 @@ function modalHtml(){
               </div>
             </div>
             <button type="button" class="icon-btn modal-close" id="modal-x" style="width:30px;height:30px;flex-shrink:0;">${iconClose()}</button>
+          </div>
+          <!-- Folder filter chips for quick navigation -->
+          <div class="picker-folder-scroll" style="margin-bottom:8px;flex-shrink:0;overflow-x:auto;">
+            <div class="chips-row picker-chips-row" id="mp-picker-folder-chips" style="display:flex;gap:6px;padding:2px 0;">${mpFolderChipsHtml}</div>
           </div>
           <div style="margin-bottom:10px;flex-shrink:0;">
             <input type="text" class="input" id="mp-picker-search" placeholder="Search ${escapeHtml(targetMp)} songs..." value="${escapeHtml(state.modal.search || '')}" style="width:100%;box-sizing:border-box;padding:8px 12px;font-size:12.5px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);" />
@@ -15211,6 +16096,63 @@ function closeActiveModal(){
 function wireModal(){
   const bg = document.getElementById('modal-bg');
   if(!bg) return;
+  // (2026-07-13) wire edit-cue modal first with Bisaya/English key & optimistic save; prev: bottom of wireModal
+  if(state.modal && state.modal.type === 'edit-cue'){
+    const { massPartKey, cueDraft } = state.modal;
+    try{ wireCustomDropdowns(bg); }catch(e){}
+    const partSelect = document.getElementById('cue-edit-part-select');
+    if(partSelect){
+      partSelect.onchange = (e)=>{ openCueEditor(e.target.value); };
+    }
+    const addLineBtn = document.getElementById('btn-add-cue-line');
+    if(addLineBtn){
+      addLineBtn.onclick = (e)=>{
+        e.preventDefault(); e.stopPropagation();
+        syncCueDraftFromModal(cueDraft);
+        cueDraft.cues.push({ id: uid(), priest: '', chords: '', response: '' });
+        render();
+      };
+    }
+    bg.querySelectorAll('[data-del-cue-item]').forEach(b=>{
+      b.onclick = (e)=>{
+        e.preventDefault(); e.stopPropagation();
+        const idx = parseInt(b.dataset.delCueItem, 10);
+        syncCueDraftFromModal(cueDraft);
+        cueDraft.cues.splice(idx, 1);
+        render();
+      };
+    });
+    const resetBtn = document.getElementById('btn-reset-cue');
+    if(resetBtn){
+      resetBtn.onclick = (e)=>{
+        e.preventDefault(); e.stopPropagation();
+        const origMap = getMassLang() === 'english' ? MASS_PART_CUES_EN : MASS_PART_CUES;
+        const orig = origMap[massPartKey] || MASS_PART_CUES[massPartKey] || MASS_PART_CUES['entrance'];
+        state.modal.cueDraft = JSON.parse(JSON.stringify(orig));
+        render();
+      };
+    }
+    const saveCueBtn = document.getElementById('btn-save-cue');
+    if(saveCueBtn){
+      saveCueBtn.onclick = (e)=>{
+        if(e){ e.preventDefault(); e.stopPropagation(); }
+        syncCueDraftFromModal(cueDraft);
+        if(!state.customCues || typeof state.customCues !== 'object') state.customCues = {};
+        const storeKey = getMassLang() === 'english' ? ('en:' + massPartKey) : massPartKey;
+        state.customCues[storeKey] = JSON.parse(JSON.stringify(cueDraft));
+        try{ LocalAdapter.set('meta:customCues', JSON.stringify(state.customCues)); }catch(err){}
+        closeActiveModal();
+        showToast('Cue saved & synced across all songs');
+        Store.saveCustomCues(state.customCues).catch(err => console.error('Save custom cues to Firestore failed:', err));
+      };
+    }
+    const cueX = document.getElementById('modal-x');
+    if(cueX) cueX.onclick = (e)=>{ e.stopPropagation(); closeActiveModal(); };
+    const cueCancel = document.getElementById('modal-cancel-btn');
+    if(cueCancel) cueCancel.onclick = (e)=>{ e.stopPropagation(); closeActiveModal(); };
+    bg.onclick = (e)=>{ if(e.target === bg) closeActiveModal(); };
+    return;
+  }
   // (2026-07-13) wire setlist chips toggle modal buttons; prev: none
   if(state.modal && state.modal.type === 'setlist-chips-toggle'){
     document.querySelectorAll('[data-toggle-sl-chip-modal]').forEach(btn=>{
@@ -15280,28 +16222,32 @@ function wireModal(){
       };
     }
   }
-  // (2026-07-13) block ghost touches inside modal for 380ms; prev: ghost click-through
+  // (2026-07-13) exempt confirm modal buttons from 380ms ghost-click guard; prev: swallowed fast Delete clicks
   const modalOpenedAt = (state.modal && state.modal.openedAt) ? state.modal.openedAt : performance.now();
+  const isConfirmModal = !!(state.modal && state.modal.type === 'confirm');
   bg.addEventListener('click', (e)=>{
-    if(performance.now() - modalOpenedAt < 380 && e.target !== bg){
+    if(!isConfirmModal && performance.now() - modalOpenedAt < 380 && e.target !== bg){
       e.stopPropagation();
       e.preventDefault();
     }
   }, {capture: true});
   // (2026-07-13) check cancelable before preventDefault in modal; prev: none
   bg.addEventListener('touchend', (e)=>{
-    if(performance.now() - modalOpenedAt < 380 && e.target !== bg){
+    if(!isConfirmModal && performance.now() - modalOpenedAt < 380 && e.target !== bg){
       e.stopPropagation();
       if(e.cancelable) e.preventDefault();
     }
   }, {capture: true});
-  // (2026-07-13) wire modal confirmation actions; prev: browser confirm
+  // (2026-07-13) wire modal confirmation actions safely; prev: unguarded await
   const confirmBtn = document.getElementById('modal-confirm-btn');
   if(confirmBtn){
-    confirmBtn.onclick = async ()=>{
+    confirmBtn.onclick = async (e)=>{
+      if(e){ e.stopPropagation(); e.preventDefault(); }
       const onConfirm = state.modal && state.modal.onConfirm;
       closeActiveModal();
-      if(onConfirm) await onConfirm();
+      if(onConfirm){
+        try{ await onConfirm(); }catch(err){ console.error('Confirm action failed:', err); }
+      }
     };
   }
   const cancelBtn = document.getElementById('modal-cancel-btn');
@@ -15791,6 +16737,31 @@ function wireModal(){
       }
     });
   };
+  // (2026-07-13) wire one-tap Remove from Folder with Undo in song-context modal; prev: delete only
+  const ctxRemoveFolder = document.getElementById('ctx-remove-folder');
+  if(ctxRemoveFolder){
+    ctxRemoveFolder.onclick = async ()=>{
+      const folderName = state.filterCat;
+      const song = state.songs.find(s=>s.id===state.modal?.id);
+      if(!song || !folderName || folderName === 'All') return closeActiveModal();
+      const songTitle = cleanSongTitleForDisplay(song.title);
+      const prevCats = Array.isArray(song.categories) ? song.categories.slice() : [];
+      song.categories = prevCats.filter(c => c !== folderName);
+      LocalAdapter.save('song:' + song.id, song);
+      Store.saveSong(song).catch(()=>{});
+      closeActiveModal();
+      renderListView();
+      showToast(`Removed "${songTitle}" from ${folderName}`, {
+        undo: async ()=>{
+          song.categories = prevCats;
+          LocalAdapter.save('song:' + song.id, song);
+          await Store.saveSong(song);
+          renderListView();
+          showToast(`Restored "${songTitle}" to ${folderName}`);
+        }
+      });
+    };
+  }
   // (2026-07-13) wire remove from setlist button in song-context modal; prev: none
   const ctxRemoveSetlist = document.getElementById('ctx-remove-setlist');
   if(ctxRemoveSetlist){
@@ -16088,7 +17059,7 @@ function wireModal(){
     closeActiveModal();
     openEditor(id);
   };
-  // (2026-07-13) wire delete song from adjustments modal; prev: none
+  // (2026-07-13) instant optimistic viewer delete with cloud sync & Undo; prev: blocked behind 3 awaits
   const adjDelete = document.getElementById('adj-delete');
   if(adjDelete){
     adjDelete.onclick = ()=>{ if(isPptOnlyUser()) return;
@@ -16098,7 +17069,9 @@ function wireModal(){
         showToast('Liturgical dialogues cannot be deleted');
         return;
       }
-      const songTitle = cleanSongTitleForDisplay(song.title);
+      const songSnapshot = JSON.parse(JSON.stringify(song));
+      const targetId = songSnapshot.id;
+      const songTitle = cleanSongTitleForDisplay(songSnapshot.title);
       closeActiveModal();
       showConfirmModal({
         title: 'Delete Song',
@@ -16106,15 +17079,25 @@ function wireModal(){
         confirmText: 'Move to Trash',
         danger: true,
         onConfirm: async ()=>{
+          stopAutoscroll();
           stopMetronome();
-          await moveToTrash('song', song);
-          await markSongAsDeleted(song);
-          await Store.deleteSong(song.id);
-          state.songs = state.songs.filter(s=>s.id!==song.id);
+          if(!window._recentlyDeletedSongIds) window._recentlyDeletedSongIds = new Set();
+          window._recentlyDeletedSongIds.add(String(targetId));
+          state.songs = state.songs.filter(s => String(s.id) !== String(targetId));
           state.currentId = null;
-          showToast(`Moved "${songTitle}" to trash`);
+          LocalAdapter.delete('song:' + targetId);
           state.view = 'list';
           render();
+          let trashId = null;
+          try{ trashId = await moveToTrash('song', songSnapshot); }catch(e){}
+          try{ await markSongAsDeleted(songSnapshot); }catch(e){}
+          try{ await Store.deleteSong(targetId); }catch(e){}
+          showToast(`Moved "${songTitle}" to trash`, {
+            undo: async ()=>{
+              if(window._recentlyDeletedSongIds) window._recentlyDeletedSongIds.delete(String(targetId));
+              if(trashId){ await restoreFromTrash(trashId); render(); }
+            }
+          });
         }
       });
     };
@@ -16418,57 +17401,7 @@ function wireModal(){
     render();
   };
 
-  // (2026-07-13) wire custom dropdown for cue editor part; prev: select
-  if(state.modal && state.modal.type === 'edit-cue'){
-    const { massPartKey, cueDraft } = state.modal;
-    wireCustomDropdowns(document.getElementById('modal-bg') || document);
-    const partSelect = document.getElementById('cue-edit-part-select');
-    if(partSelect){
-      partSelect.onchange = (e)=>{
-        openCueEditor(e.target.value);
-      };
-    }
-    const addLineBtn = document.getElementById('btn-add-cue-line');
-    if(addLineBtn){
-      addLineBtn.onclick = ()=>{
-        syncCueDraftFromModal(cueDraft);
-        cueDraft.cues.push({ id: uid(), priest: '', chords: '', response: '' });
-        render();
-      };
-    }
-    document.querySelectorAll('[data-del-cue-item]').forEach(b=>{
-      b.onclick = ()=>{
-        const idx = parseInt(b.dataset.delCueItem, 10);
-        syncCueDraftFromModal(cueDraft);
-        cueDraft.cues.splice(idx, 1);
-        render();
-      };
-    });
-    const resetBtn = document.getElementById('btn-reset-cue');
-    if(resetBtn){
-      resetBtn.onclick = ()=>{
-        const orig = MASS_PART_CUES[massPartKey] || MASS_PART_CUES['entrance'];
-        state.modal.cueDraft = JSON.parse(JSON.stringify(orig));
-        render();
-      };
-    }
-    const saveCueBtn = document.getElementById('btn-save-cue');
-    if(saveCueBtn){
-      saveCueBtn.onclick = async ()=>{
-        syncCueDraftFromModal(cueDraft);
-        if(!state.customCues) state.customCues = {};
-        state.customCues[massPartKey] = cueDraft;
-        try{ localStorage.setItem('meta:customCues', JSON.stringify(state.customCues)); }catch(e){}
-        closeActiveModal();
-        try{
-          await Store.saveCustomCues(state.customCues);
-        }catch(err){
-          console.error('Save custom cues to Firestore failed:', err);
-        }
-        showToast('Cue saved & synced across all songs');
-      };
-    }
-  }
+  // (edit-cue wired at top of wireModal for priority & reliability)
 
   // (2026-07-13) wire masspart picker for setlists & folders; prev: folders only
   if(state.modal && state.modal.type === 'masspart-picker'){
@@ -16563,13 +17496,75 @@ function wireModal(){
       });
     };
 
+    // (2026-07-13) filter masspart-picker live by folder chip + search query; prev: search only
+    const refreshMpPickerList = ()=>{
+      const q = (state.modal.search || '').trim().toLowerCase();
+      const selFolder = state.modal.folder || 'All';
+      const targetMp = state.modal.massPart || 'Sanctus';
+      const activeSetlist = state.filterSetlistId ? state.setlists.find(s=>String(s.id)===String(state.filterSetlistId)) : null;
+      const curFolder = activeSetlist ? activeSetlist.name : ((state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites') ? state.filterCat : null);
+      const isSetlistContainer = !!activeSetlist;
+      const allMatching = state.songs.filter(s => !(s.id && String(s.id).startsWith('lit-')) && isSongMatchingMassPart(s, targetMp));
+      const filtered = allMatching.filter(s => {
+        if(selFolder === 'Favorites' && !s.favorite) return false;
+        if(selFolder !== 'All' && selFolder !== 'Favorites' && !(s.categories || []).includes(selFolder)) return false;
+        return !q || (s.title||'').toLowerCase().includes(q) || (s.artist||'').toLowerCase().includes(q) || (s.key||'').toLowerCase().includes(q);
+      });
+      const scrollEl = document.getElementById('mp-picker-songs-scroll');
+      if(scrollEl){
+        if(filtered.length === 0){
+          scrollEl.innerHTML = `<div class="hint" style="padding:32px 12px;text-align:center;color:var(--text-dim);font-size:12.5px;">No ${escapeHtml(targetMp)} songs found${selFolder !== 'All' ? ' in ' + escapeHtml(selFolder) : ''}.</div>`;
+        } else {
+          scrollEl.innerHTML = filtered.map(s => {
+            const isInFolder = isSetlistContainer
+              ? (activeSetlist.items || []).some(it=>it.type==='song'&&it.songId===s.id)
+              : (curFolder ? (s.categories || []).includes(curFolder) : false);
+            const vf = getSongFlag(s);
+            const sub = [s.artist, s.key ? `Key ${s.key}` : ''].filter(Boolean).join(' · ');
+            const cats = (s.categories || []).filter(Boolean);
+            return `
+              <div class="picker-song-row" data-mp-pick-song="${s.id}" style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,0.03);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background 0.15s ease;">
+                ${vf ? `<span class="song-flag-pill" style="background-color:${vf.color};flex-shrink:0;"></span>` : ''}
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:600;font-size:13.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(cleanSongTitleForDisplay(s.title))}</div>
+                  <div style="font-size:11px;color:var(--text-dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(sub || 'No key info')}${cats.length > 0 ? ` · <span style="opacity:0.7;">[${escapeHtml(cats.join(', '))}]</span>` : ''}</div>
+                </div>
+                ${curFolder ? `
+                  <button type="button" class="mp-picker-add-btn" data-mp-toggle-folder="${s.id}" style="min-height:28px;height:28px;padding:0 12px;font-size:11px;font-weight:700;border-radius:14px;cursor:pointer;flex-shrink:0;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;background:${isInFolder ? 'var(--accent)' : 'rgba(255,255,255,0.08)'};color:${isInFolder ? '#0f1115' : 'var(--text)'};border:${isInFolder ? 'none' : '1px solid rgba(255,255,255,0.16)'};">
+                    ${isInFolder ? (isSetlistContainer ? '&#10003; In Setlist' : '&#10003; In Folder') : '+ Add'}
+                  </button>
+                ` : `<span class="side-count" style="flex-shrink:0;font-size:11.5px;color:var(--text-dim);">${escapeHtml(getEffectiveSongKey(s)||'—')}</span>`}
+              </div>`;
+          }).join('');
+          wirePickerItems();
+        }
+      }
+    };
+    document.querySelectorAll('[data-mp-picker-folder]').forEach(chip => {
+      chip.onclick = (e)=>{
+        e.stopPropagation();
+        const sel = chip.dataset.mpPickerFolder || 'All';
+        state.modal.folder = sel;
+        document.querySelectorAll('[data-mp-picker-folder]').forEach(c => {
+          const cat = c.dataset.mpPickerFolder || 'All';
+          const isAct = cat === sel;
+          const ft = (cat === 'All' || cat === 'Favorites') ? { accent: 'var(--accent)', dim: 'var(--accent-dim)' } : getFolderTheme(cat);
+          c.classList.toggle('active', isAct);
+          c.style.background = isAct ? ft.dim : '';
+          c.style.borderColor = isAct ? ft.accent : 'rgba(255,255,255,0.14)';
+          c.style.color = isAct ? ft.accent : '';
+        });
+        refreshMpPickerList();
+      };
+    });
     if(searchInput){
       searchInput.oninput = (e)=>{
         state.modal.search = e.target.value;
+        refreshMpPickerList();
+        return;
         const q = (e.target.value || '').trim().toLowerCase();
         const targetMp = state.modal.massPart || 'Sanctus';
-        // (2026-07-13) string match setlist id in mass part picker; prev: s.id===filterId
-    const activeSetlist = state.filterSetlistId ? state.setlists.find(s=>String(s.id)===String(state.filterSetlistId)) : null;
+        const activeSetlist = state.filterSetlistId ? state.setlists.find(s=>String(s.id)===String(state.filterSetlistId)) : null;
         const curFolder = activeSetlist ? activeSetlist.name : ((state.filterCat && state.filterCat !== 'All' && state.filterCat !== 'Favorites') ? state.filterCat : null);
         const isSetlistContainer = !!activeSetlist;
         const allMatching = state.songs.filter(s => !(s.id && String(s.id).startsWith('lit-')) && isSongMatchingMassPart(s, targetMp));
@@ -16763,10 +17758,13 @@ function subscribeRealtimeSync(){
     if(!firebase.auth || !firebase.auth().currentUser) return;
     const canonicalDocId = getCanonicalUserDocId(firebaseUser);
     unsubscribeSnapshot = firebase.firestore().collection('users').doc(canonicalDocId).collection('data')
-      .onSnapshot((snap) => {
-        if(snap.metadata && snap.metadata.hasPendingWrites) return;
+      .onSnapshot({ includeMetadataChanges: false }, (snap) => {
+        // (2026-07-13) check pendingWrites per-doc & trust server snapshots across clock skew; prev: dropped whole snap
+        const isServerSnap = !(snap.metadata && snap.metadata.fromCache);
         let changed = false;
+        let activeSongUpdated = false;
         snap.docChanges().forEach((change) => {
+          if(change.doc.metadata && change.doc.metadata.hasPendingWrites) return;
           const docId = change.doc.id;
           if(change.type === 'removed'){
             LocalAdapter.delete(docId);
@@ -16781,23 +17779,29 @@ function subscribeRealtimeSync(){
             }
           } else {
             const val = change.doc.data().value;
-            // (2026-07-13) protect unsent offline dirty edits & dedupe incoming realtime songs; prev: blind overwrite
             if(getOfflineDirtyMap()[docId]) return;
-            if(localStorage.getItem(docId) === val){
-              return;
-            }
+            const prevLocal = localStorage.getItem(docId);
+            if(prevLocal === val && !isServerSnap) return;
             LocalAdapter.set(docId, val);
             if(docId.startsWith('song:')){
               try{
                 const s = normalizeSong(JSON.parse(val));
+                // (2026-07-13) ignore stale snapshot for a locally deleted song; prev: resurrected deleted song
+                if(window._recentlyDeletedSongIds && window._recentlyDeletedSongIds.has(String(s.id))) return;
                 const idx = state.songs.findIndex(item=>item.id===s.id);
                 if(idx >= 0){
-                  if((s.updatedAt || 0) >= (state.songs[idx].updatedAt || 0)) state.songs[idx] = s;
+                  const curStr = JSON.stringify(state.songs[idx]);
+                  const nextStr = JSON.stringify(s);
+                  if(curStr !== nextStr && (isServerSnap || (s.updatedAt || 0) >= (state.songs[idx].updatedAt || 0))){
+                    state.songs[idx] = s;
+                    changed = true;
+                    if(state.currentId && String(state.currentId) === String(s.id)) activeSongUpdated = true;
+                  }
                 } else {
                   state.songs.push(s);
+                  changed = true;
                 }
                 state.songs = dedupeSongsArray(state.songs);
-                changed = true;
               }catch(e){}
             } else if(docId.startsWith('setlist:')){
               if(isPptOnlyUser()) return;
@@ -16839,8 +17843,35 @@ function subscribeRealtimeSync(){
         if(state.loading && state.songs && state.songs.length > 0){
           state.loading = false;
         }
-        if(changed && !state.modal){ render(); }
+        // (2026-07-13) live-refresh active song in Chords/Lyrics/PPT when edited on another device; prev: skipped or stale
+        if(changed && !state.modal && state.view !== 'editor'){
+          if(state.view === 'viewer' && activeSongUpdated){
+            Object.keys(pianoChordBufferCache).forEach(k => delete pianoChordBufferCache[k]);
+            renderViewer();
+          } else if(state.view === 'list' && !(document.activeElement && document.activeElement.id === 'search-input')){
+            renderListView();
+          } else if(state.view !== 'list'){
+            render();
+          }
+        }
       }, (err) => { console.warn('Realtime snapshot notice:', err); });
+    // (2026-07-13) pull latest cloud diffs when returning from another app/tab; prev: relied on socket only
+    if(!window._cbpResumeSyncBound){
+      window._cbpResumeSyncBound = true;
+      let lastResumePull = 0;
+      const pullOnResume = ()=>{
+        if(document.hidden || state.view === 'editor') return;
+        const now = Date.now();
+        if(now - lastResumePull < 4000) return;
+        lastResumePull = now;
+        if(Store.mode === 'firebase' && typeof navigator !== 'undefined' && navigator.onLine !== false){
+          flushOfflineDirtyQueue().catch(()=>{});
+          loadAll().catch(()=>{});
+        }
+      };
+      document.addEventListener('visibilitychange', pullOnResume);
+      window.addEventListener('focus', pullOnResume);
+    }
   }catch(e){ console.error('Snapshot error', e); }
 }
 

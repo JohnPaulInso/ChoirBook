@@ -76,6 +76,23 @@ body:not(.theme-light) #viewer-topbar{background:#131722 !important;border-botto
 .dropdown-item.text-danger{color:var(--danger);}
 .dropdown-icon{font-size:15px;display:flex;align-items:center;justify-content:center;width:20px;flex-shrink:0;}
 .dropdown-subtext{font-size:11px;color:var(--text-dim);margin-top:1px;}
+/* (2026-07-13) refined accent-tinted sliding Bisaya/English pill toggle; prev: solid bright pill */
+.dropdown-lang-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;font-size:13px;color:var(--text);cursor:pointer;user-select:none;transition:background .12s;}
+.dropdown-lang-row:active{background:var(--bg-elev2);}
+@media (hover:hover){ .dropdown-lang-row:hover{background:var(--bg-elev2);} }
+.mass-lang-toggle{position:relative;display:inline-grid;grid-template-columns:1fr 1fr;align-items:center;padding:2px;border-radius:9px;background:rgba(255,255,255,0.04);border:1px solid var(--line);cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;min-width:132px;height:30px;box-sizing:border-box;flex-shrink:0;}
+.mass-lang-toggle.is-compact{min-width:78px;height:26px;border-radius:8px;}
+.mass-lang-thumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc(50% - 2px);border-radius:7px;background:var(--accent-dim);border:1px solid var(--accent);box-sizing:border-box;transition:transform .2s cubic-bezier(0.2,0.9,0.3,1);pointer-events:none;}
+.mass-lang-toggle.is-compact .mass-lang-thumb{border-radius:6px;}
+.mass-lang-toggle[data-lang="english"] .mass-lang-thumb{transform:translateX(100%);}
+.mass-lang-opt{position:relative;z-index:1;border:none;background:transparent;padding:0 8px;height:100%;font-family:inherit;font-size:11.5px;font-weight:700;color:var(--text-dim);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:color .16s ease;letter-spacing:0.2px;}
+.mass-lang-toggle.is-compact .mass-lang-opt{font-size:10.5px;padding:0 5px;letter-spacing:0.4px;}
+.mass-lang-toggle[data-lang="bisaya"] .mass-lang-opt[data-lang-opt="bisaya"],
+.mass-lang-toggle[data-lang="english"] .mass-lang-opt[data-lang-opt="english"]{color:var(--accent);font-weight:800;}
+body.theme-light .mass-lang-toggle{background:rgba(15,23,42,0.05);border-color:#cbd5e1;}
+body.theme-light .mass-lang-thumb{background:#ffffff;border-color:var(--accent);box-shadow:0 1px 3px rgba(15,23,42,0.12);}
+body.theme-light .mass-lang-toggle[data-lang="bisaya"] .mass-lang-opt[data-lang-opt="bisaya"],
+body.theme-light .mass-lang-toggle[data-lang="english"] .mass-lang-opt[data-lang-opt="english"]{color:var(--accent);}
 .sort-actions-bar{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;}
 .sort-chip-btn{background:var(--bg-elev2);border:1px solid var(--border);color:var(--text-dim);border-radius:8px;padding:6px 10px;font-size:11.5px;cursor:pointer;font-weight:600;}
 .sort-chip-btn:active{color:var(--text);border-color:var(--accent);}
@@ -223,6 +240,11 @@ body:not(.theme-light) #viewer-topbar{background:#131722 !important;border-botto
   font-size:12px;font-weight:600;letter-spacing:0.5px;padding:6px 16px;z-index:2;
   border-bottom:1px solid var(--line);box-shadow:0 -1px 0 var(--bg-elev2);display:flex;align-items:center;justify-content:space-between;}
 /* (2026-07-13) wrap divider & empty slot hover in hover:hover; prev: raw hover */
+/* (2026-07-13) make entire clickable letter-divider bar interactive on hover & press; prev: title span only */
+.letter-divider.clickable{cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;transition:background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;}
+.letter-divider.clickable:hover{background:var(--bg-elev3, rgba(255,255,255,0.08));}
+.letter-divider.clickable:active{background:rgba(255,255,255,0.12);transform:scale(0.992);}
+.letter-divider.clickable:active .letter-divider-title{color:#fff;}
 .letter-divider-title.clickable{cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity 0.15s ease, color 0.15s ease;}
 .letter-divider-title.clickable:active{transform:scale(0.97);color:#fff;opacity:0.95;}
 /* (2026-07-13) align & polish divider action pills; prev: misaligned sizes */
@@ -240,26 +262,26 @@ body:not(.theme-light) #viewer-topbar{background:#131722 !important;border-botto
 .empty-mass-part-slot.clickable:active{background:rgba(255,255,255,0.06)!important;border-color:var(--accent)!important;transform:scale(0.99);}
 .empty-state{padding:60px 24px;text-align:center;color:var(--text-dim);font-size:14px;line-height:1.6;}
 
-/* (2026-07-13) circular floating action button with smooth elevation; prev: squircle */
-.fab{position:absolute;right:18px;bottom:calc(18px + env(safe-area-inset-bottom, 0px));width:56px;height:56px;border-radius:50%;
+/* (2026-07-13) keep FAB fixed, solid, and always clickable; prev: absolute/faded near bottom */
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom, 0px));width:56px;height:56px;border-radius:50%;
   background:var(--accent);color:#090a0f;border:none;font-size:26px;display:flex;align-items:center;
-  justify-content:center;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.3);z-index:5;
-  transition:transform .18s var(--ease-snap), box-shadow .15s ease, opacity .22s ease;}
+  justify-content:center;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.3);z-index:40;
+  transition:transform .18s var(--ease-snap), box-shadow .15s ease;}
 .fab:active{transform:scale(0.88);box-shadow:0 3px 10px rgba(0,0,0,.4);}
-/* (2026-07-13) fade fab when scrolled near list bottom; prev: always solid */
-.fab.is-faded{opacity:0.18;pointer-events:none;transform:scale(0.85);}
 
 /* ---------- category chips & 8-color themes ---------- */
-/* (2026-07-13) smooth scroll behavior for chip row; prev: instant auto */
-.chiprow{display:flex;align-items:center;gap:6px;padding:6px 12px;overflow-x:auto;background:var(--bg-elev);border-bottom:1px solid var(--line);flex-shrink:0;scrollbar-width:none;scroll-behavior:smooth;}
+/* (2026-07-13) instant scroll restore & touch pan-x for chiprow; prev: scroll-behavior smooth */
+.chiprow{position:relative;display:flex;align-items:center;gap:6px;padding:6px 12px;overflow-x:auto;background:var(--bg-elev);border-bottom:1px solid var(--line);flex-shrink:0;scrollbar-width:none;scroll-behavior:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x;}
 .chiprow::-webkit-scrollbar{display:none;}
-/* (2026-07-13) compact sleek pill chips for chiprow; prev: 12px 16px radius */
+/* (2026-07-13) smooth mobile chip pop & pan-x touch action; prev: manipulation only */
+@keyframes chipActivePop{0%{transform:scale(0.94);}60%{transform:scale(1.03);}100%{transform:scale(1);}}
 .chip{display:inline-flex;align-items:center;gap:5px;background:var(--bg-elev2);border:1.2px solid var(--line);color:var(--text-dim);padding:3px 9px;
   border-radius:12px;font-size:11.5px;white-space:nowrap;cursor:pointer;flex-shrink:0;font-weight:600;
-  touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;
-  transition:background-color .15s ease, border-color .15s ease, color .15s ease, transform .1s ease;}
+  touch-action:pan-x manipulation;-webkit-tap-highlight-color:transparent;user-select:none;
+  transition:background-color .18s ease, border-color .18s ease, color .18s ease, transform .14s cubic-bezier(0.2,0.9,0.3,1);}
 .chip:active{transform:scale(0.95);}
 .chip.active{background:var(--accent-dim);border-color:var(--accent);color:var(--accent);}
+.chip.active.chip-just-selected{animation:chipActivePop 220ms cubic-bezier(0.2,0.9,0.3,1);}
 /* (2026-07-13) setlist chips purple text color; prev: white var(--text) */
 .setlist-chip{color:#c084fc!important;border-color:rgba(168,85,247,0.45)!important;background:rgba(168,85,247,0.08)!important;}
 .setlist-chip.active{background:rgba(168,85,247,0.25)!important;border-color:#a855f7!important;color:#d8b4fe!important;font-weight:700;}
@@ -300,9 +322,19 @@ body:not(.theme-light) #viewer-topbar{background:#131722 !important;border-botto
 .key-readout{font-size:12px;color:var(--text-dim);font-weight:700;padding:0 4px;min-width:26px;text-align:center;}
 
 .chart-meta-inline{font-size:11.5px;color:var(--text-dim);margin-bottom:18px;line-height:1.7;}
-/* (2026-07-13) compact cue card spacing & normal white-space; prev: 16px void */
+/* (2026-07-13) keep cue header buttons & title single-line; prev: wildcard wrapped Edit text */
 .masspart-cue-card{background:rgba(255,255,255,0.02);border:none;border-bottom:1.5px solid rgba(255,255,255,0.25);border-radius:0;margin:-18px -16px 16px -16px;padding:8px 16px;box-shadow:none;font-family:'Manrope',sans-serif;white-space:normal !important;}
 .masspart-cue-card *{white-space:normal;}
+.masspart-cue-card .masspart-cue-title-text,
+.masspart-cue-card .cue-toggle-btn,
+.masspart-cue-card .cue-toggle-btn *{white-space:nowrap !important;flex-shrink:0;}
+.masspart-cue-card .masspart-cue-title-text{flex-shrink:1;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;}
+.masspart-cue-card .cue-toggle-btn svg{width:12px;height:12px;flex-shrink:0;}
+@media (max-width: 480px){
+  .masspart-cue-header{gap:6px;}
+  .masspart-cue-actions{gap:4px;}
+  .masspart-cue-card .cue-toggle-btn{padding:3px 7px;font-size:10px;gap:3px;}
+}
 .chart-body .masspart-cue-card{margin:8px 0 !important;padding:6px 12px 6px 12px !important;border-top:1px solid rgba(255,255,255,0.14) !important;border-bottom:1px solid rgba(255,255,255,0.14) !important;border-radius:8px !important;background:rgba(255,255,255,0.02) !important;}
 .masspart-cue-card.collapsed{padding:7px 16px;}
 .masspart-cue-card.collapsed .masspart-cue-header{padding-bottom:0;margin-bottom:0;border-bottom:none;}
@@ -994,7 +1026,7 @@ svg.fretboard, svg.keyboard{display:block;margin:0 auto;}
   transition:opacity .22s cubic-bezier(0.22,1,0.36,1), transform .24s cubic-bezier(0.22,1,0.36,1);
   pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none;}
 body.theme-light .toast{background:color-mix(in srgb, color-mix(in srgb, #ffffff 90%, var(--accent) 10%) 88%, transparent);border-color:color-mix(in srgb, var(--accent) 28%, rgba(15,23,42,0.1));box-shadow:0 10px 28px rgba(15,23,42,0.14);}
-body.has-active-toast .fab{opacity:0 !important;transform:scale(0.84) !important;pointer-events:none !important;transition:opacity .18s ease, transform .18s ease !important;}
+/* (2026-07-13) keep FAB visible even while toast is active; prev: hid .fab on toast */
 .toast.show{opacity:1;transform:translate3d(0,0,0) scale(1);pointer-events:auto;}
 .toast.is-dragging{transition:none !important;}
 .toast.is-dismissing{opacity:0 !important;transform:translate3d(0,72px,0) scale(0.96) !important;transition:opacity .18s ease-out, transform .18s ease-out !important;pointer-events:none;}
@@ -2353,30 +2385,46 @@ body.theme-light .ptr-spinner {
 .chord-editor-shell:focus-within {
   border-color: var(--accent);
 }
+/* (2026-07-13) pixel-identical typography, wrap & scrollbar gutter for #f-body & backdrop; prev: drifted */
 .chord-editor-backdrop,
 .chord-editor-shell textarea#f-body {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13.5px;
-  line-height: 1.55;
-  padding: 12px 14px;
-  margin: 0;
-  width: 100%;
+  font-family: 'JetBrains Mono', monospace !important;
+  font-size: 13.5px !important;
+  font-weight: 400 !important;
+  line-height: 1.58 !important;
+  padding: 12px 14px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  width: 100% !important;
   min-height: 580px;
   height: 68vh;
-  box-sizing: border-box;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  overflow-wrap: break-word;
-  tab-size: 4;
-  letter-spacing: normal;
+  box-sizing: border-box !important;
+  white-space: pre-wrap !important;
+  word-wrap: break-word !important;
+  overflow-wrap: break-word !important;
+  word-break: normal !important;
+  overflow-x: hidden !important;
+  overflow-y: scroll !important;
+  tab-size: 4 !important;
+  letter-spacing: 0 !important;
+  font-kerning: none !important;
+  font-variant-ligatures: none !important;
+  text-rendering: optimizeSpeed;
+  -webkit-text-size-adjust: 100%;
 }
 .chord-editor-backdrop {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  overflow: hidden;
   color: var(--text);
   z-index: 1;
+  scrollbar-color: transparent transparent;
+}
+.chord-editor-backdrop::-webkit-scrollbar {
+  background: transparent;
+}
+.chord-editor-backdrop::-webkit-scrollbar-thumb {
+  background: transparent;
 }
 .chord-editor-shell textarea#f-body {
   position: relative;
@@ -2390,11 +2438,13 @@ body.theme-light .ptr-spinner {
   outline: none;
 }
 .chord-editor-shell textarea#f-body::selection {
-  background: rgba(92, 162, 240, 0.32);
+  background: rgba(92, 162, 240, 0.34);
 }
+/* (2026-07-13) keep chord line glyph width identical to textarea weight 400; prev: font-weight 700 shifted wraps */
 .ced-chord-line {
   color: var(--chord);
-  font-weight: 700;
+  font-weight: 400;
+  text-shadow: 0 0 0.45px currentColor;
 }
 .ced-hidden-gt {
   color: transparent;
@@ -3222,6 +3272,54 @@ body.is-ppt-only-account #adj-mode-chords {
   background: rgba(92, 162, 240, 0.14);
   border-color: rgba(92, 162, 240, 0.34);
   color: var(--accent);
+}
+/* (2026-07-13) Homily presider subtitle & compact BIS/ENG language pill in PPT; prev: none */
+.ppt-homily-sub {
+  margin-top: 14px;
+  font-size: clamp(18px, 2.8vw, 34px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.78);
+  text-transform: none;
+  line-height: 1.3;
+}
+.ppt-presentation-overlay[data-ppt-theme="light"] .ppt-homily-sub {
+  color: rgba(15, 23, 42, 0.74);
+}
+.ppt-lang-btn {
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.05em;
+  padding: 0 9px !important;
+  min-width: 40px !important;
+  width: auto !important;
+}
+/* (2026-07-13) hide FAB & clock pill whenever editor overlay is open & lock picker modal height; prev: overlapped Save */
+#editor-overlay {
+  z-index: 60 !important;
+}
+body.is-editor-open .fab,
+body.is-editor-open .viewer-clock-pill,
+body.is-editor-open .viewer-clock-popover,
+body:has(#editor-overlay) .fab,
+body:has(#editor-overlay) .viewer-clock-pill,
+body:has(#editor-overlay) .viewer-clock-popover {
+  display: none !important;
+}
+/* (2026-07-13) lock Mass Part picker modal height & keep Close button 40px; prev: .btn flex:1 grew Close */
+.masspart-picker-modal-card {
+  height: 76vh !important;
+  max-height: 620px !important;
+  min-height: 440px !important;
+}
+.masspart-picker-modal-card #mp-picker-done {
+  flex: 0 0 auto !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 14px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 /* (2026-07-13) fixed-position viewer clock pill immune to autoscroll jitter; prev: absolute in scroll col */
 .viewer-clock-pill {
