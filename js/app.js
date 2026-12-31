@@ -4796,7 +4796,42 @@ function isSongMatchingMassPart(s, targetMp){
   return false;
 }
 
-function getOrderedSongSections(songs){
+// (2026-07-13) rank search results Title > Artist > Lyrics & isolate single filterMassPart; prev: A-Z/all parts
+function getOrderedSongSections(songs, catOverride){
+  const rawSearch = (catOverride === undefined && state.search) ? state.search.trim() : '';
+  if(rawSearch){
+    const cleanP = s => (s || '').toLowerCase().replace(/[^a-z0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
+    const qNorm = cleanP(rawSearch);
+    const qTokens = qNorm.split(' ').filter(Boolean);
+    const titleBuckets = [], artistBuckets = [], lyricBuckets = [];
+    songs.forEach(s => {
+      const dispTitle = cleanSongTitleForDisplay(s.title || '');
+      const cTitle = cleanP(dispTitle);
+      const rTitle = cleanP(s.title || '');
+      const cArtist = cleanP(s.artist || '');
+      const cBody = cleanP((s.sectionTitle || '') + ' ' + (s.body || ''));
+      let tScore = -1;
+      if(cTitle === qNorm || rTitle === qNorm) tScore = 0;
+      else if(cTitle.startsWith(qNorm) || rTitle.startsWith(qNorm)) tScore = 1;
+      else if(cTitle.includes(qNorm) || rTitle.includes(qNorm)) tScore = 2;
+      else if(qTokens.length > 1 && qTokens.every(t => cTitle.includes(t) || rTitle.includes(t))) tScore = 3;
+      if(tScore >= 0){ titleBuckets.push({ s, score: tScore, name: dispTitle }); return; }
+      let aScore = -1;
+      if(cArtist === qNorm) aScore = 0;
+      else if(cArtist.startsWith(qNorm)) aScore = 1;
+      else if(cArtist.includes(qNorm)) aScore = 2;
+      else if(qTokens.length > 1 && qTokens.every(t => cArtist.includes(t))) aScore = 3;
+      if(aScore >= 0){ artistBuckets.push({ s, score: aScore, name: dispTitle }); return; }
+      const lScore = cBody.includes(qNorm) ? 0 : 1;
+      lyricBuckets.push({ s, score: lScore, name: dispTitle });
+    });
+    const sortBucket = (arr) => arr.sort((a, b) => a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name)).map(x => x.s);
+    const out = [];
+    if(titleBuckets.length) out.push({ title: 'Title Matches', isLiturgical: false, optionalLit: false, massPart: null, songs: sortBucket(titleBuckets) });
+    if(artistBuckets.length) out.push({ title: 'Artist Matches', isLiturgical: false, optionalLit: false, massPart: null, songs: sortBucket(artistBuckets) });
+    if(lyricBuckets.length) out.push({ title: 'Lyrics Matches', isLiturgical: false, optionalLit: false, massPart: null, songs: sortBucket(lyricBuckets) });
+    return out;
+  }
   // (2026-07-13) group Personal/Non-Mass songs A-Z instead of Mass Parts; prev: mass only
   if(state.libraryMode === 'personal'){
     const sorted = songs.slice().sort((a,b)=> cleanSongTitleForDisplay(a.title||'').localeCompare(cleanSongTitleForDisplay(b.title||'')));
@@ -4824,6 +4859,12 @@ function getOrderedSongSections(songs){
   });
   const regSongs = songs.filter(s=>!(s.id && String(s.id).startsWith('lit-')));
 
+  // (2026-07-13) show only the selected Mass Part when browsing by Mass Part; prev: showed all tagged parts
+  if(state.filterMassPart && catOverride === undefined){
+    const mp = state.filterMassPart;
+    const onlyMpReg = sortSongsArray(regSongs, mp);
+    return onlyMpReg.length > 0 ? [{ title: mp, isLiturgical: false, optionalLit: false, massPart: mp, songs: onlyMpReg }] : [];
+  }
   const placedLitIds = new Set();
   const placedRegIds = new Set();
   const sections = [];
@@ -5199,7 +5240,7 @@ function buildSongListRowsHtml(catOverride){
   }
   // (2026-07-13) render setlist with mass sections & empty slots; prev: subset
   const songs = getFilteredSongsForCurrentView(catOverride);
-  const sections = getOrderedSongSections(songs);
+  const sections = getOrderedSongSections(songs, catOverride);
   let rows = '';
 
   if(sections.length > 0){
@@ -14681,7 +14722,8 @@ function sidebarHtml(){
     <div class="sidebar-backdrop ${state.sidebarOpen?'active':''}" id="sidebar-backdrop">
       <div class="sidebar" id="sidebar">
         <div class="sidebar-head">
-          <div style="font-weight:800;font-size:16px;">My Songbook</div>
+          <!-- (2026-07-13) show app logo left of My Songbook in sidebar; prev: text only -->
+          <div class="sidebar-brand" style="display:flex;align-items:center;gap:9px;font-weight:800;font-size:16px;min-width:0;"><img src="./icons/icon-192.png" alt="My Songbook" class="sidebar-app-logo" style="width:24px;height:24px;border-radius:6px;object-fit:cover;flex-shrink:0;"/><span>My Songbook</span></div>
           <button class="icon-btn" id="btn-close-sidebar">${iconClose()}</button>
         </div>
         <div class="side-item ${!state.filterFlag && !state.filterMassPart && state.filterCat==='All'?'selected':''}" data-goto-all="1" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconMusic()}</span><span style="flex:1;text-align:left;">All Songs</span></div>

@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache v289 to default autoscroll ON for unset songs; prev: v288
-const CACHE_NAME = 'songbook-shell-v289';
+// (2026-07-13) bump cache v292 for sidebar app logo beside My Songbook; prev: v291
+const CACHE_NAME = 'songbook-shell-v292';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
