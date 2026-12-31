@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache v284 for English lit-ebanghelyo/lit-preface & cue Edit nowrap; prev: v283
-const CACHE_NAME = 'songbook-shell-v284';
+// (2026-07-13) bump cache v289 to default autoscroll ON for unset songs; prev: v288
+const CACHE_NAME = 'songbook-shell-v289';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',

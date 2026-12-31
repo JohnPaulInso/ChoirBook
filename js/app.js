@@ -840,8 +840,10 @@ function cleanSongTitleForDisplay(title){
 }
 
 // (2026-07-13) strip bracket wrappers in chord lines; prev: > prefix only
-// (2026-07-13) arrangement cue chip detection & stripping helpers; prev: raw text
-const ARR_CUE_RE = /\(\s*(Main\s*[A-D]|Rise\s*Up|Rise\s*Down|Build\s*Up|Slow\s*Down|Fill(?:\s*\d+)?|End(?:ing)?|Rit\.?)\s*\)|\b(Main\s*[A-D]|Rise\s*Up|Rise\s*Down|Build\s*Up|Slow\s*Down|Fill(?:\s*\d+)?|End(?:ing)?)\b/gi;
+// (2026-07-13) split chord-line vs lyric-line cue regexes; prev: chipped bare lyrics like end/fill
+const ARR_CUE_CORE = '(?:Main\\s*[A-D]|Rise\\s*Up|Rise\\s*Down|Build\\s*Up|Slow\\s*Down|Fill(?:\\s*\\d+)?|End(?:ing)?|Rit\\.?)';
+const ARR_CUE_LYRIC_RE = new RegExp('\\(\\s*(' + ARR_CUE_CORE + ')\\s*\\)|\\[\\s*(' + ARR_CUE_CORE + ')\\s*\\]', 'gi');
+const ARR_CUE_RE = new RegExp('\\(\\s*(' + ARR_CUE_CORE + ')\\s*\\)|\\[\\s*(' + ARR_CUE_CORE + ')\\s*\\]|\\b(' + ARR_CUE_CORE + ')\\b', 'gi');
 function getArrCueClass(label){
   const l = String(label || '').toLowerCase();
   if(/rise\s*up|build\s*up|fill/.test(l)) return 'cue-rise';
@@ -920,15 +922,16 @@ function renderArrCueChip(label){
   const clean = String(label || '').replace(/\s+/g, ' ').trim();
   return `<span class="arr-cue-chip ${getArrCueClass(clean)}">${escapeHtml(clean)}</span>`;
 }
+// (2026-07-13) only chip/strip explicitly wrapped cues on lyric lines; prev: matched bare words
 function stripArrangementCues(str){
   if(!str) return '';
-  return String(str).replace(ARR_CUE_RE, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;!?])/g, '$1').trimEnd();
+  return String(str).replace(ARR_CUE_LYRIC_RE, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;!?])/g, '$1').trimEnd();
 }
 function renderLyricWithCues(line){
   if(!line) return '';
-  ARR_CUE_RE.lastIndex = 0;
+  ARR_CUE_LYRIC_RE.lastIndex = 0;
   let last = 0, out = '', m;
-  while((m = ARR_CUE_RE.exec(line))){
+  while((m = ARR_CUE_LYRIC_RE.exec(line))){
     out += escapeHtml(line.slice(last, m.index));
     out += renderArrCueChip(m[1] || m[2]);
     last = m.index + m[0].length;
@@ -970,7 +973,7 @@ function renderChordLine(line){
   let last = 0, out = '', cm;
   while((cm = ARR_CUE_RE.exec(cleanedLine))){
     out += renderSegment(cleanedLine.slice(last, cm.index));
-    out += renderArrCueChip(cm[1] || cm[2]);
+    out += renderArrCueChip(cm[1] || cm[2] || cm[3]);
     last = cm.index + cm[0].length;
   }
   out += renderSegment(cleanedLine.slice(last));
@@ -4365,7 +4368,9 @@ function generateGSMA(songs, defaultAuthor, options){
   }).join('\n');
 }
 // (2026-07-13) save .gsma/.gsm to Android Downloads with push notification; prev: anchor only
+// (2026-07-13) block GSMA export for allseasonschoir members; prev: allowed
 async function downloadGSMA(filename, content, toastPrefix){
+  if(isPptOnlyUser()) return;
   const lower = String(filename || '').toLowerCase();
   const safeBase = String(filename || 'Choir Book Pro').replace(/[\\/:*?"<>|]+/g, ' ').trim();
   const finalName = (lower.endsWith('.gsma') || lower.endsWith('.gsm')) ? safeBase : `${safeBase}.gsma`;
@@ -4661,6 +4666,10 @@ function getFilteredSongsForCurrentView(catOverride){
   // (2026-07-13) search across all songs regardless of active folder; prev: folder only
   if(hasSearchQuery){
     // Skip folder/setlist/massPart/flag filter so search checks every song
+  // (2026-07-13) support artist: peek override for swiping between artists; prev: flag only
+  } else if(typeof catOverride === 'string' && catOverride.startsWith('artist:')){
+    const targetA = catOverride.slice(7).toLowerCase().trim();
+    songs = songs.filter(s => ((s.artist || '').trim().toLowerCase() || 'unknown artist') === targetA);
   } else if(typeof catOverride === 'string' && catOverride.startsWith('flag:')){
     const fKey = catOverride.slice(5);
     if(fKey === 'all'){
@@ -5372,7 +5381,26 @@ function renderListView(animateChipScroll){
     }).join('');
     chips = allChip + flagChips;
   } else if(state.libraryMode === 'personal' && state.filterArtist){
-    chips = `<div class="chip active" data-back-to-artists="1">&larr; Artists &middot; ${escapeHtml(state.filterArtist)}</div>`;
+    // (2026-07-13) show back + scrollable artist chips for swipe/tap navigation; prev: single chip
+    const _artistMap = new Map();
+    state.songs.filter(isPersonalSong).forEach(s => {
+      const nm = (s.artist || '').trim() || 'Unknown Artist';
+      const k = nm.toLowerCase();
+      if(!_artistMap.has(k)) _artistMap.set(k, nm);
+    });
+    const _sortedArtists = Array.from(_artistMap.values()).sort((a, b)=>{
+      const ca = (a.trim().charAt(0) || '#').toUpperCase();
+      const cb = (b.trim().charAt(0) || '#').toUpperCase();
+      const la = /[A-Z]/.test(ca) ? ca : '#';
+      const lb = /[A-Z]/.test(cb) ? cb : '#';
+      if(la !== lb) return la === '#' ? -1 : (lb === '#' ? 1 : la.localeCompare(lb));
+      return a.localeCompare(b);
+    });
+    const curArtistLower = state.filterArtist.toLowerCase().trim();
+    chips = `<div class="chip" data-back-to-artists="1">&larr; Artists</div>` + _sortedArtists.map(aName => {
+      const isAct = aName.toLowerCase().trim() === curArtistLower;
+      return `<div class="chip ${isAct?'active':''}" data-artist-chip="${escapeHtml(aName)}">${escapeHtml(aName)}</div>`;
+    }).join('');
   } else if(state.filterMassPart){
     chips = `<div class="chip active" data-back-to-folders="1">&larr; ${escapeHtml(state.filterMassPart)}</div>`;
   } else {
@@ -5429,9 +5457,30 @@ function renderListView(animateChipScroll){
   // (2026-07-13) fallback to state.lastListScroll when list-wrap was unmounted; prev: 0
   const prevListScroll = existingListWrap ? existingListWrap.scrollTop : (state.lastListScroll || 0);
 
-  // (2026-07-13) support folder & flag horizontal swiping; prev: folder only
+  // (2026-07-13) support artist, folder & flag horizontal swiping; prev: folder/flag only
   const isSearching = state.searchActive || !!(state.search && state.search.trim());
-  const canSwipeCats = !isSearching && !state.listEditMode && !state.filterMassPart && !state.filterFlag && !state.filterSetlistId;
+  const canSwipeArtists = !isSearching && !state.listEditMode && !state.filterMassPart && !state.filterFlag && !state.filterSetlistId && state.libraryMode === 'personal' && !!state.filterArtist;
+  let prevArtist = null, nextArtist = null;
+  if(canSwipeArtists){
+    const _aMap = new Map();
+    state.songs.filter(isPersonalSong).forEach(s => {
+      const nm = (s.artist || '').trim() || 'Unknown Artist';
+      const k = nm.toLowerCase();
+      if(!_aMap.has(k)) _aMap.set(k, nm);
+    });
+    const _aSorted = Array.from(_aMap.values()).sort((a, b)=>{
+      const ca = (a.trim().charAt(0) || '#').toUpperCase();
+      const cb = (b.trim().charAt(0) || '#').toUpperCase();
+      const la = /[A-Z]/.test(ca) ? ca : '#';
+      const lb = /[A-Z]/.test(cb) ? cb : '#';
+      if(la !== lb) return la === '#' ? -1 : (lb === '#' ? 1 : la.localeCompare(lb));
+      return a.localeCompare(b);
+    });
+    const curAIdx = _aSorted.findIndex(n => n.toLowerCase().trim() === String(state.filterArtist || '').toLowerCase().trim());
+    if(curAIdx > 0) prevArtist = _aSorted[curAIdx - 1];
+    if(curAIdx >= 0 && curAIdx < _aSorted.length - 1) nextArtist = _aSorted[curAIdx + 1];
+  }
+  const canSwipeCats = !isSearching && !state.listEditMode && !state.filterMassPart && !state.filterFlag && !state.filterSetlistId && !state.filterArtist;
   const currentCatIdx = Math.max(0, cats.indexOf(state.filterCat || 'All'));
   const prevCat = canSwipeCats && currentCatIdx > 0 ? cats[currentCatIdx - 1] : null;
   const nextCat = canSwipeCats && currentCatIdx < cats.length - 1 ? cats[currentCatIdx + 1] : null;
@@ -5440,8 +5489,8 @@ function renderListView(animateChipScroll){
   const currentFlagIdx = canSwipeFlags ? Math.max(0, flagKeys.indexOf(state.filterFlag)) : 0;
   const prevFlag = canSwipeFlags && currentFlagIdx > 0 ? flagKeys[currentFlagIdx - 1] : null;
   const nextFlag = canSwipeFlags && currentFlagIdx < flagKeys.length - 1 ? flagKeys[currentFlagIdx + 1] : null;
-  const peekPrevHtml = prevCat ? `<div class="list-peek is-prev" id="list-peek-prev">${buildSongListRowsHtml(prevCat)}</div>` : (prevFlag ? `<div class="list-peek is-prev" id="list-peek-prev">${buildSongListRowsHtml('flag:' + prevFlag)}</div>` : '');
-  const peekNextHtml = nextCat ? `<div class="list-peek is-next" id="list-peek-next">${buildSongListRowsHtml(nextCat)}</div>` : (nextFlag ? `<div class="list-peek is-next" id="list-peek-next">${buildSongListRowsHtml('flag:' + nextFlag)}</div>` : '');
+  const peekPrevHtml = prevArtist ? `<div class="list-peek is-prev" id="list-peek-prev">${buildSongListRowsHtml('artist:' + prevArtist)}</div>` : (prevCat ? `<div class="list-peek is-prev" id="list-peek-prev">${buildSongListRowsHtml(prevCat)}</div>` : (prevFlag ? `<div class="list-peek is-prev" id="list-peek-prev">${buildSongListRowsHtml('flag:' + prevFlag)}</div>` : ''));
+  const peekNextHtml = nextArtist ? `<div class="list-peek is-next" id="list-peek-next">${buildSongListRowsHtml('artist:' + nextArtist)}</div>` : (nextCat ? `<div class="list-peek is-next" id="list-peek-next">${buildSongListRowsHtml(nextCat)}</div>` : (nextFlag ? `<div class="list-peek is-next" id="list-peek-next">${buildSongListRowsHtml('flag:' + nextFlag)}</div>` : ''));
   app.innerHTML = `
     <div class="topbar">
       <button class="icon-btn" id="btn-open-sidebar">${iconMenu()}</button>
@@ -5831,7 +5880,8 @@ function renderListView(animateChipScroll){
   // (2026-07-13) export setlist songs in batch export; prev: folder only
   const batchExpBtn = document.getElementById('btn-batch-export');
   if(batchExpBtn){
-    batchExpBtn.onclick = ()=>{
+    // (2026-07-13) block batch export for allseasonschoir members; prev: allowed
+    batchExpBtn.onclick = ()=>{ if(isPptOnlyUser()) return;
       // (2026-07-13) string match setlist id in expScopeBtn; prev: s.id===filterId
       const activeSl = state.filterSetlistId ? state.setlists.find(s=>String(s.id)===String(state.filterSetlistId)) : null;
       const selected = state.songs.filter(s=>state.checkedSongIds.includes(s.id));
@@ -6204,9 +6254,17 @@ function renderListView(animateChipScroll){
   }
   const backChip = document.querySelector('[data-back-to-folders]');
   if(backChip) backChip.onclick = ()=>{ state.filterFlag = null; state.filterMassPart = null; state.filterArtist = null; state.filterCat = 'All'; applyFolderTheme('All'); renderListView(); };
-  // (2026-07-13) wire artist row click & back-to-artists chip; prev: none
+  // (2026-07-13) wire artist chips, artist rows & back-to-artists chip; prev: rows only
   const backArtistsChip = document.querySelector('[data-back-to-artists]');
   if(backArtistsChip) backArtistsChip.onclick = ()=>{ state.filterArtist = null; state.filterCat = 'Artists'; state._listEnterAnim = 'right'; renderListView(); };
+  document.querySelectorAll('.chip[data-artist-chip]').forEach(el => {
+    el.onclick = ()=>{
+      if(isDraggingChips) return;
+      state.filterArtist = el.dataset.artistChip;
+      state.lastListScroll = 0;
+      renderListView(true);
+    };
+  });
   document.querySelectorAll('[data-pick-artist]').forEach(el => {
     el.onclick = ()=>{
       state.filterArtist = el.dataset.pickArtist;
@@ -6215,12 +6273,12 @@ function renderListView(animateChipScroll){
     };
   });
 
-  // (2026-07-13) wire horizontal swipe for categories & flags; prev: categories only
+  // (2026-07-13) wire horizontal swipe for artists, categories & flags; prev: categories & flags only
   const listSliderTrack = document.getElementById('list-slider-track');
   const listContainer = document.getElementById('list-slider-container');
-  const canSwipeAny = canSwipeCats || canSwipeFlags;
-  const currentNext = canSwipeFlags ? nextFlag : nextCat;
-  const currentPrev = canSwipeFlags ? prevFlag : prevCat;
+  const canSwipeAny = canSwipeArtists || canSwipeCats || canSwipeFlags;
+  const currentNext = canSwipeArtists ? nextArtist : (canSwipeFlags ? nextFlag : nextCat);
+  const currentPrev = canSwipeArtists ? prevArtist : (canSwipeFlags ? prevFlag : prevCat);
   if(listSliderTrack && listContainer && canSwipeAny){
     let isSwipe = false;
     let startX = 0, startY = 0;
@@ -6273,7 +6331,11 @@ function renderListView(animateChipScroll){
             listSliderTrack.style.transform = 'translate3d(-100%, 0, 0)';
           }
           setTimeout(()=>{
-            if(canSwipeFlags){
+            if(canSwipeArtists){
+              state.filterArtist = currentNext;
+              state.lastListScroll = 0;
+              renderListView(true);
+            } else if(canSwipeFlags){
               state.filterFlag = currentNext;
               renderListView(true);
             } else {
@@ -6292,7 +6354,11 @@ function renderListView(animateChipScroll){
             listSliderTrack.style.transform = 'translate3d(100%, 0, 0)';
           }
           setTimeout(()=>{
-            if(canSwipeFlags){
+            if(canSwipeArtists){
+              state.filterArtist = currentPrev;
+              state.lastListScroll = 0;
+              renderListView(true);
+            } else if(canSwipeFlags){
               state.filterFlag = currentPrev;
               renderListView(true);
             } else {
@@ -6605,18 +6671,16 @@ function openViewer(id, fromSetlistId, preferredMassPart){
   autoscrollFloatPos = (state.songScrollPositions && state.songScrollPositions[id]) ? state.songScrollPositions[id] : 0;
   lastUserScrollAt = 0;
   const song = state.songs.find(s=>s.id===id);
-  // (2026-07-13) restore per-song per-device autoscroll ON/OFF from DB; prev: session only
+  // (2026-07-13) default autoscroll ON for unset/new songs; prev: defaulted OFF when unset
   const savedAuto = getSongAutoscrollEnabled(song);
   if(typeof savedAuto === 'boolean'){
     if(savedAuto) startAutoscroll(song, false);
     else stopAutoscroll();
-  } else if(!wasInViewer && isPsalmSong(song)){
+  } else if(isPsalmSong(song)){
     state.autoscroll = false;
     stopAutoscroll();
-  } else if(state.autoscroll){
-    startAutoscroll(song, false);
   } else {
-    stopAutoscroll();
+    startAutoscroll(song, false);
   }
   render();
 }
@@ -13443,7 +13507,9 @@ function encodeMassLineupCode(sl){
   };
   return 'CBP1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
 }
+// (2026-07-13) block lineup code import for allseasonschoir members; prev: allowed
 async function importMassLineupCode(rawInput){
+  if(isPptOnlyUser()) return;
   const str = String(rawInput || '').trim();
   const match = str.match(/CBP1:[A-Za-z0-9+/=_-]+/) || (str.includes('lineup=') ? [decodeURIComponent((str.split('lineup=')[1] || '').split('&')[0])] : null);
   const code = match ? match[0] : str;
@@ -13514,7 +13580,9 @@ function openShareLineupModal(sl){
     navigator.clipboard?.writeText(code).then(()=> showToast('Lineup code copied')).catch(()=> showToast('Copy from box above'));
   };
 }
+// (2026-07-13) block lineup import modal for allseasonschoir members; prev: allowed
 function openImportLineupModal(){
+  if(isPptOnlyUser()) return;
   const old = document.getElementById('lineup-import-modal');
   if(old) old.remove();
   const modal = document.createElement('div');
@@ -14666,8 +14734,10 @@ function sidebarHtml(){
           }).join('') +
           '<div class="side-item side-add" id="side-add-personal-folder"><span>+ New personal folder</span></div>'
         ) : ''}
+        <!-- (2026-07-13) hide sidebar import/export for allseasonschoir members; prev: rendered -->
+        ${isPptOnlyUser() ? '' : `
         <div class="side-item side-add" id="side-import-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconImport()}</span><span style="flex:1;text-align:left;">Import .gsma / .gsm</span><input type="file" id="gsma-file-input" style="display:none;"/></div>
-        <div class="side-item side-add" id="side-export-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconExport()}</span><span style="flex:1;text-align:left;">Export .gsma</span></div>
+        <div class="side-item side-add" id="side-export-gsma" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;">${iconExport()}</span><span style="flex:1;text-align:left;">Export .gsma</span></div>`}
         <!-- (2026-07-13) move trash bin below export in sidebar; prev: above folders -->
         <div class="side-item ${state.modal&&state.modal.type==='trash-bin'?'selected':''}" id="side-goto-trash" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;"><span style="display:flex;align-items:center;flex-shrink:0;color:var(--text-dim);">${iconTrash()}</span><span style="flex:1;text-align:left;">Trash Bin</span><span class="side-count" id="side-trash-count">${(state.trash||[]).length}</span></div>
         <div style="flex:1"></div>
@@ -14966,8 +15036,9 @@ function wireSidebar(){
   // (2026-07-13) shared .gsma/.gsm import runner for picker & Android Open-With; prev: inline
   const importBtn = document.getElementById('side-import-gsma');
   const fileInput = document.getElementById('gsma-file-input');
-  if(importBtn && fileInput){
-    importBtn.onclick = ()=> fileInput.click();
+  // (2026-07-13) block sidebar import handler for allseasonschoir; prev: unguarded
+  if(importBtn && fileInput && !isPptOnlyUser()){
+    importBtn.onclick = ()=> { if(isPptOnlyUser()) return; fileInput.click(); };
     fileInput.onchange = async (e)=>{
       const file = e.target.files[0];
       if(!file) return;
@@ -14986,8 +15057,8 @@ function wireSidebar(){
   }
   // (2026-07-13) wire sidebar export gsma button; prev: none
   const exportBtn = document.getElementById('side-export-gsma');
-  if(exportBtn){
-    exportBtn.onclick = ()=>{
+  if(exportBtn && !isPptOnlyUser()){
+    exportBtn.onclick = ()=>{ if(isPptOnlyUser()) return;
       closeSidebar(()=>{
         state.modal = { type: 'export-gsma' };
         render();
@@ -18102,7 +18173,9 @@ function subscribeRealtimeSync(){
     return false;
   }
   // (2026-07-13) global .gsma/.gsm importer & Android Open-With handler; prev: sidebar only
+  // (2026-07-13) block GSMA import for allseasonschoir members; prev: allowed
   window.importGsmaText = async function importGsmaText(text, sourceName){
+    if(isPptOnlyUser()) return;
     let parsed;
     try{ parsed = parseGSMA(String(text || '')); }
     catch(err){ showToast('Could not read file — invalid .gsma / .gsm'); return; }
@@ -18201,7 +18274,9 @@ function subscribeRealtimeSync(){
     render();
   };
 
+  // (2026-07-13) block incoming native GSMA import for allseasonschoir; prev: allowed
   window.handleIncomingGsmaImport = async function handleIncomingGsmaImport(){
+    if(isPptOnlyUser()) return;
     try{
       const cap = typeof window !== 'undefined' ? window.Capacitor : null;
       if(!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return;
