@@ -15542,7 +15542,8 @@ function modalHtml(){
     const cachedEntries = Object.keys(cacheMap)
       .filter(k => k.startsWith(langPrefix) && k.split('|').length === 2 && cacheMap[k] && cacheMap[k].response)
       .map(k => cacheMap[k])
-      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+      // (2026-07-13) sort Offline Saved Psalms earliest date first; prev: newest first
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
       .slice(0, 35);
     const entry = m.entry;
     const scheds = (entry && Array.isArray(entry.schedules)) ? entry.schedules : [];
@@ -16736,6 +16737,16 @@ function wireModal(){
     bg.querySelectorAll('[data-cal-sched]').forEach(b => { b.onclick = ()=> triggerLoad(m.date, m.lang, b.dataset.calSched, true); });
     bg.querySelectorAll('[data-cal-lang]').forEach(b => { b.onclick = ()=> { if(b.dataset.calLang !== m.lang) triggerLoad(m.date, b.dataset.calLang, '', false); }; });
     bg.querySelectorAll('[data-cal-pick-cached]').forEach(b => { b.onclick = ()=> triggerLoad(b.dataset.calPickCached, m.lang, '', false); });
+    // (2026-07-13) center active saved date inside Offline Saved scroll list; prev: stayed out of view
+    requestAnimationFrame(()=>{
+      const listEl = bg.querySelector('.psalm-cal-cached-list');
+      const selEl = listEl && listEl.querySelector('.psalm-cal-cached-row.is-selected');
+      if(listEl && selEl){
+        const lr = listEl.getBoundingClientRect();
+        const sr = selEl.getBoundingClientRect();
+        listEl.scrollTop = Math.max(0, listEl.scrollTop + (sr.top + sr.height / 2) - (lr.top + lr.height / 2));
+      }
+    });
     const taEl = document.getElementById('psalm-cal-textarea');
     if(taEl) taEl.oninput = (e)=>{ m.draftText = e.target.value; };
     const altBtn = document.getElementById('psalm-cal-use-alt');

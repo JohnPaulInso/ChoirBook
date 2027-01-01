@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache v298 for automatic daily Psalm background sync & Auto-Today toggle; prev: v297
-const CACHE_NAME = 'songbook-shell-v298';
+// (2026-07-13) bump cache v301 for uniform Psalm header action button sizing; prev: v300
+const CACHE_NAME = 'songbook-shell-v301';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',

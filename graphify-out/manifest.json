@@ -6,8 +6,8 @@
     "semantic_hash": "fd3e09ee98396a6683e9f886b37aaf2c"
   },
   "android/app/capacitor.build.gradle": {
-    "mtime": 1797773855.258476,
-    "seen": 1797774230.8816473,
+    "mtime": 1798817399.3213997,
+    "seen": 1798818102.320464,
     "ast_hash": "c27b59141ab8f7f423f32c574a8eaa65",
     "semantic_hash": "c27b59141ab8f7f423f32c574a8eaa65"
   },
@@ -24,10 +24,10 @@
     "semantic_hash": "fbaf7cc870c663eb52dcf218531c439d"
   },
   "android/app/src/main/java/com/choirbookpro/app/MainActivity.java": {
-    "mtime": 1796482055.7532537,
-    "seen": 1797774230.8816538,
-    "ast_hash": "1f2e45e9e49d281126c945cea3704d2e",
-    "semantic_hash": "1f2e45e9e49d281126c945cea3704d2e"
+    "mtime": 1798031062.411755,
+    "seen": 1798818102.3204784,
+    "ast_hash": "d417bc98a55fd1c3dd8ba9b3f12875ec",
+    "semantic_hash": "d417bc98a55fd1c3dd8ba9b3f12875ec"
   },
   "android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java": {
     "mtime": 1785512756.0,
@@ -42,8 +42,8 @@
     "semantic_hash": "682315a426653617c6a74fc12bef55b6"
   },
   "android/capacitor.settings.gradle": {
-    "mtime": 1797773855.258476,
-    "seen": 1797774230.8816571,
+    "mtime": 1798817399.3204,
+    "seen": 1798818102.3204887,
     "ast_hash": "25d1ed8ac23c06267571b5210d1ade45",
     "semantic_hash": "25d1ed8ac23c06267571b5210d1ade45"
   },
@@ -84,10 +84,10 @@
     "semantic_hash": "2ef3df7caa84875136011501b7cac628"
   },
   "js/app.js": {
-    "mtime": 1797773577.9983027,
-    "seen": 1797774230.8816652,
-    "ast_hash": "887a45322255fd4ea379a1693b1ebae3",
-    "semantic_hash": "887a45322255fd4ea379a1693b1ebae3"
+    "mtime": 1798817797.7328858,
+    "seen": 1798818102.3205206,
+    "ast_hash": "2008b76611f4129e6888da3edf2f982e",
+    "semantic_hash": "2008b76611f4129e6888da3edf2f982e"
   },
   "js/firebase-config.js": {
     "mtime": 1793634338.1893795,
@@ -108,10 +108,10 @@
     "semantic_hash": "c9d71b609bb657a67c4422bf63980f7a"
   },
   "package.json": {
-    "mtime": 1797773855.490638,
-    "seen": 1797774230.8816707,
-    "ast_hash": "44cf22058d7ad63e64f6d2bd95c849ef",
-    "semantic_hash": "44cf22058d7ad63e64f6d2bd95c849ef"
+    "mtime": 1798030251.020877,
+    "seen": 1798818102.320539,
+    "ast_hash": "b098e99ec877c4bec9e75c7cfe323249",
+    "semantic_hash": "b098e99ec877c4bec9e75c7cfe323249"
   },
   "IMPROVEMENTS.md": {
     "mtime": 1785914073.054296,
@@ -132,22 +132,22 @@
     "semantic_hash": "b74b1b2d557b88f38f549b599a2badf7"
   },
   "index.html": {
-    "mtime": 1797773855.3972213,
-    "seen": 1797774230.8816805,
-    "ast_hash": "5f07903028734dad14a67e81327bb3e0",
-    "semantic_hash": "5f07903028734dad14a67e81327bb3e0"
+    "mtime": 1798817747.792866,
+    "seen": 1798818102.3205643,
+    "ast_hash": "d0cf6df7b1314c5ee931fc8ab88a3cbc",
+    "semantic_hash": "d0cf6df7b1314c5ee931fc8ab88a3cbc"
   },
   "android/app/src/main/java/com/choirbookpro/app/GoogleOneTapPlugin.java": {
-    "mtime": 1796482055.7532537,
-    "seen": 1797774230.8816526,
-    "ast_hash": "f8bb327f37068647afbbd2bdc183ce09",
-    "semantic_hash": "f8bb327f37068647afbbd2bdc183ce09"
+    "mtime": 1797774340.228977,
+    "seen": 1798818102.3204765,
+    "ast_hash": "91180adffd8df85ec3ee352aca86c94b",
+    "semantic_hash": "91180adffd8df85ec3ee352aca86c94b"
   },
   "sw.js": {
-    "mtime": 1797773855.7781878,
-    "seen": 1797774230.8816714,
-    "ast_hash": "1acb91d47b429ca4a869a853eda6cbf8",
-    "semantic_hash": "1acb91d47b429ca4a869a853eda6cbf8"
+    "mtime": 1798817865.2921073,
+    "seen": 1798818102.320541,
+    "ast_hash": "426a9e6cf76f4f699d97b985900e419c",
+    "semantic_hash": "426a9e6cf76f4f699d97b985900e419c"
   },
   "DESIGN_PLAN.md": {
     "mtime": 1793634903.7199605,
@@ -168,112 +168,112 @@
     "semantic_hash": "5a5040e9441a3eba60f761efe34f7ac8"
   },
   "android/app/src/main/res/mipmap-hdpi/ic_launcher.png": {
-    "mtime": 1793648782.3746977,
-    "seen": 1794051189.85969,
-    "ast_hash": "c9ddc26580128e1d0666a0b8aace6865",
-    "semantic_hash": ""
+    "mtime": 1796486931.9924886,
+    "seen": 1798818102.320571,
+    "ast_hash": "b2a802bc20aade3e4d2ad0e6f12b2b13",
+    "semantic_hash": "b2a802bc20aade3e4d2ad0e6f12b2b13"
   },
   "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png": {
-    "mtime": 1793648782.424367,
-    "seen": 1794051189.8596907,
-    "ast_hash": "80a32a1da656c1ec7679c94f53050e6a",
-    "semantic_hash": ""
+    "mtime": 1796486932.021803,
+    "seen": 1798818102.320573,
+    "ast_hash": "cebeef8a6630b01d36d0ebe9a0cf5c48",
+    "semantic_hash": "cebeef8a6630b01d36d0ebe9a0cf5c48"
   },
   "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png": {
-    "mtime": 1793648782.398188,
-    "seen": 1794051189.8596916,
-    "ast_hash": "56694c963c02c5f08469d48275c728f7",
-    "semantic_hash": ""
+    "mtime": 1796486932.0062585,
+    "seen": 1798818102.3205755,
+    "ast_hash": "e50483ef80e33dda32749939746b4188",
+    "semantic_hash": "e50483ef80e33dda32749939746b4188"
   },
   "android/app/src/main/res/mipmap-mdpi/ic_launcher.png": {
-    "mtime": 1793648782.2494495,
-    "seen": 1794051189.8596923,
-    "ast_hash": "a85b58a1fe43699fd2fee24f040a80a6",
-    "semantic_hash": ""
+    "mtime": 1796486932.0845602,
+    "seen": 1798818102.3205786,
+    "ast_hash": "82325efe63094bce9d9baa2205d5ea1e",
+    "semantic_hash": "82325efe63094bce9d9baa2205d5ea1e"
   },
   "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png": {
-    "mtime": 1793648782.3398988,
-    "seen": 1794051189.8596938,
-    "ast_hash": "d7ed8045a1171153f1da05be84d3ef88",
-    "semantic_hash": ""
+    "mtime": 1796486932.1147707,
+    "seen": 1798818102.3205807,
+    "ast_hash": "0faaaf5a59df01d4fe325171e9eb2280",
+    "semantic_hash": "0faaaf5a59df01d4fe325171e9eb2280"
   },
   "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png": {
-    "mtime": 1793648782.3067682,
-    "seen": 1794051189.8596945,
-    "ast_hash": "27e5fc65e3c56161bd50b9a10db30ce7",
-    "semantic_hash": ""
+    "mtime": 1796486932.1002123,
+    "seen": 1798818102.3205824,
+    "ast_hash": "23eed0d86d12d7ea48d446268605f254",
+    "semantic_hash": "23eed0d86d12d7ea48d446268605f254"
   },
   "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png": {
-    "mtime": 1793648782.452721,
-    "seen": 1794051189.8596954,
-    "ast_hash": "34ed8b98df53044b717da9e7828f99b5",
-    "semantic_hash": ""
+    "mtime": 1796486932.0368154,
+    "seen": 1798818102.320586,
+    "ast_hash": "5552f590f80c80d5fd1e67e92f42c0bf",
+    "semantic_hash": "5552f590f80c80d5fd1e67e92f42c0bf"
   },
   "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png": {
-    "mtime": 1793648782.5068936,
-    "seen": 1794051189.8596961,
-    "ast_hash": "163d454b4fd7332280952c32cb16d1d6",
-    "semantic_hash": ""
+    "mtime": 1796486932.069977,
+    "seen": 1798818102.320588,
+    "ast_hash": "1fb9e9169d93d0dd7f22c2dbcd05bb82",
+    "semantic_hash": "1fb9e9169d93d0dd7f22c2dbcd05bb82"
   },
   "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png": {
-    "mtime": 1793648782.48217,
-    "seen": 1794051189.8596969,
-    "ast_hash": "b17d62749f9930cde491610717028518",
-    "semantic_hash": ""
+    "mtime": 1796486932.0520754,
+    "seen": 1798818102.32059,
+    "ast_hash": "2ee2fee7e6f8cc8d3bea1a7cb536d512",
+    "semantic_hash": "2ee2fee7e6f8cc8d3bea1a7cb536d512"
   },
   "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png": {
-    "mtime": 1793648782.5355814,
-    "seen": 1794051189.8596978,
-    "ast_hash": "76c6d17a7ec6b5fde63be9b142d80a29",
-    "semantic_hash": ""
+    "mtime": 1796486931.941383,
+    "seen": 1798818102.3205929,
+    "ast_hash": "432e302b627f59b151c966ad8d65bb44",
+    "semantic_hash": "432e302b627f59b151c966ad8d65bb44"
   },
   "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png": {
-    "mtime": 1793648782.6072774,
-    "seen": 1794051189.8596988,
-    "ast_hash": "dba82cb44578bc5a46af3f56f3085dcd",
-    "semantic_hash": ""
+    "mtime": 1796486931.9762778,
+    "seen": 1798818102.3205957,
+    "ast_hash": "37903a06e24fa84144a583f488032dcd",
+    "semantic_hash": "37903a06e24fa84144a583f488032dcd"
   },
   "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png": {
-    "mtime": 1793648782.5675955,
-    "seen": 1794051189.8596995,
-    "ast_hash": "bcd400fdb738979251de7ce5ed6eea4b",
-    "semantic_hash": ""
+    "mtime": 1796486931.9575262,
+    "seen": 1798818102.320597,
+    "ast_hash": "e1df1e2f9ac3405aef564ff722d95220",
+    "semantic_hash": "e1df1e2f9ac3405aef564ff722d95220"
   },
   "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": {
-    "mtime": 1793648782.634984,
-    "seen": 1794051189.8597002,
-    "ast_hash": "90aaf5439ba387d2553080214dab0738",
-    "semantic_hash": ""
+    "mtime": 1796486931.8578913,
+    "seen": 1798818102.320599,
+    "ast_hash": "f3add36e3b72e20171fd7bd1ebd406ab",
+    "semantic_hash": "f3add36e3b72e20171fd7bd1ebd406ab"
   },
   "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png": {
-    "mtime": 1793648782.716324,
-    "seen": 1794051189.859701,
-    "ast_hash": "92b8424c744a596134292100ca96dc89",
-    "semantic_hash": ""
+    "mtime": 1796486931.9242945,
+    "seen": 1798818102.3206024,
+    "ast_hash": "db2d31a780d94aef821167c83829ad42",
+    "semantic_hash": "db2d31a780d94aef821167c83829ad42"
   },
   "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png": {
-    "mtime": 1793648782.6690755,
-    "seen": 1794051189.859702,
-    "ast_hash": "52c5189d940f6a130389695b776a55c6",
-    "semantic_hash": ""
+    "mtime": 1796486931.8875122,
+    "seen": 1798818102.320604,
+    "ast_hash": "8120ac8379088d75b2a48a3d5a304e0f",
+    "semantic_hash": "8120ac8379088d75b2a48a3d5a304e0f"
   },
   "icons/icon-192.png": {
-    "mtime": 1793648782.1959388,
-    "seen": 1795179703.4591124,
-    "ast_hash": "90aaf5439ba387d2553080214dab0738",
-    "semantic_hash": ""
+    "mtime": 1796486931.7242897,
+    "seen": 1798818102.3206136,
+    "ast_hash": "f3add36e3b72e20171fd7bd1ebd406ab",
+    "semantic_hash": "f3add36e3b72e20171fd7bd1ebd406ab"
   },
   "icons/icon-512.png": {
-    "mtime": 1793648782.158234,
-    "seen": 1795281458.6169212,
-    "ast_hash": "84c5c6733cbc7a0529d4ed7801eeba1e",
-    "semantic_hash": "84c5c6733cbc7a0529d4ed7801eeba1e"
+    "mtime": 1796486931.7066932,
+    "seen": 1798818102.3206167,
+    "ast_hash": "3876929b16757dfb2d89ac8a48607071",
+    "semantic_hash": "3876929b16757dfb2d89ac8a48607071"
   },
   "icons/logo-1024.png": {
-    "mtime": 1793648782.087094,
-    "seen": 1795281458.6169233,
-    "ast_hash": "d461d2b26bc63cbfb2dd723de35ca5d0",
-    "semantic_hash": "d461d2b26bc63cbfb2dd723de35ca5d0"
+    "mtime": 1796482744.6211145,
+    "seen": 1798818102.3206189,
+    "ast_hash": "686421107d6579d7fc9c6e1a9995eae3",
+    "semantic_hash": "686421107d6579d7fc9c6e1a9995eae3"
   },
   "a.ps1": {
     "mtime": 1794068068.9585779,
@@ -282,88 +282,88 @@
     "semantic_hash": "cf11276eeabdf42b6d7794be1f6bf9ca"
   },
   "audio/piano/A2.mp3": {
-    "mtime": 1795179031.6324513,
-    "seen": 1795179703.459115,
-    "ast_hash": "f30c6031e17463b32c6e8a3a8cf90fb4",
-    "semantic_hash": "f30c6031e17463b32c6e8a3a8cf90fb4"
+    "mtime": 1798098069.8145561,
+    "seen": 1798818102.3206263,
+    "ast_hash": "d61a4dac1efca3c4c07d941d794bc59b",
+    "semantic_hash": "d61a4dac1efca3c4c07d941d794bc59b"
   },
   "audio/piano/A3.mp3": {
-    "mtime": 1795179033.9783287,
-    "seen": 1795179703.4591172,
-    "ast_hash": "d83805c080f80bcee94d817e375d224f",
-    "semantic_hash": "d83805c080f80bcee94d817e375d224f"
+    "mtime": 1798098070.1894119,
+    "seen": 1798818102.3206277,
+    "ast_hash": "75671462656555952e18ea0b808ed662",
+    "semantic_hash": "75671462656555952e18ea0b808ed662"
   },
   "audio/piano/A4.mp3": {
-    "mtime": 1795179036.792812,
-    "seen": 1795179703.4591186,
-    "ast_hash": "ac1793b11eb5472897c57a48897049ac",
-    "semantic_hash": "ac1793b11eb5472897c57a48897049ac"
+    "mtime": 1798098070.7157347,
+    "seen": 1798818102.32063,
+    "ast_hash": "59c8b0c192df652f30cd54fb322067af",
+    "semantic_hash": "59c8b0c192df652f30cd54fb322067af"
   },
   "audio/piano/A5.mp3": {
-    "mtime": 1795179038.9676468,
-    "seen": 1795179703.4591203,
-    "ast_hash": "07a5bfc6f2d22a1f0ce18831131bc079",
-    "semantic_hash": "07a5bfc6f2d22a1f0ce18831131bc079"
+    "mtime": 1798098071.2633355,
+    "seen": 1798818102.320633,
+    "ast_hash": "b98ed56b939e1dd12c7f700eb7888c0f",
+    "semantic_hash": "b98ed56b939e1dd12c7f700eb7888c0f"
   },
   "audio/piano/C3.mp3": {
-    "mtime": 1795179032.2172766,
-    "seen": 1795179703.4591222,
-    "ast_hash": "e2e4c48c62a94d3d3d0cc0b070d0c8bd",
-    "semantic_hash": "e2e4c48c62a94d3d3d0cc0b070d0c8bd"
+    "mtime": 1798098071.711856,
+    "seen": 1798818102.3206348,
+    "ast_hash": "8537e74979fe39abe7ca09309f3ee75c",
+    "semantic_hash": "8537e74979fe39abe7ca09309f3ee75c"
   },
   "audio/piano/C4.mp3": {
-    "mtime": 1795179034.6145523,
-    "seen": 1795179703.4591243,
-    "ast_hash": "2f496ec3fdce5db3d2da548ce21be91d",
-    "semantic_hash": "2f496ec3fdce5db3d2da548ce21be91d"
+    "mtime": 1798098072.1434977,
+    "seen": 1798818102.3206365,
+    "ast_hash": "fea25ea22a01ee3a11e41effbe347c61",
+    "semantic_hash": "fea25ea22a01ee3a11e41effbe347c61"
   },
   "audio/piano/C5.mp3": {
-    "mtime": 1795179037.348385,
-    "seen": 1795179703.4591255,
-    "ast_hash": "0d1e316ab0853d4b25ad7009e5e71716",
-    "semantic_hash": "0d1e316ab0853d4b25ad7009e5e71716"
+    "mtime": 1798098072.6638613,
+    "seen": 1798818102.3206398,
+    "ast_hash": "c89ad2521bc1fceddf24dce2271f30d2",
+    "semantic_hash": "c89ad2521bc1fceddf24dce2271f30d2"
   },
   "audio/piano/C6.mp3": {
-    "mtime": 1795179039.4262874,
-    "seen": 1795179703.459128,
-    "ast_hash": "8420f29f45dcb16e70d6e182c4f49154",
-    "semantic_hash": "8420f29f45dcb16e70d6e182c4f49154"
+    "mtime": 1798098073.1509304,
+    "seen": 1798818102.3206418,
+    "ast_hash": "e5db72252e69d47f10972da6a22dd291",
+    "semantic_hash": "e5db72252e69d47f10972da6a22dd291"
   },
   "audio/piano/Ds3.mp3": {
-    "mtime": 1795179032.819299,
-    "seen": 1795179703.4591296,
-    "ast_hash": "84bb9c0a39a515d87d90751ebd355085",
-    "semantic_hash": "84bb9c0a39a515d87d90751ebd355085"
+    "mtime": 1798098073.685742,
+    "seen": 1798818102.320644,
+    "ast_hash": "b73dc3c82f315a6afbe93ff62ee8be57",
+    "semantic_hash": "b73dc3c82f315a6afbe93ff62ee8be57"
   },
   "audio/piano/Ds4.mp3": {
-    "mtime": 1795179035.3378017,
-    "seen": 1795179703.4591312,
-    "ast_hash": "88ae883ad007a298010a5974db74ba53",
-    "semantic_hash": "88ae883ad007a298010a5974db74ba53"
+    "mtime": 1798098074.1147456,
+    "seen": 1798818102.3206458,
+    "ast_hash": "61c30b1850a160f8667ad5acb83c4296",
+    "semantic_hash": "61c30b1850a160f8667ad5acb83c4296"
   },
   "audio/piano/Ds5.mp3": {
-    "mtime": 1795179037.8913286,
-    "seen": 1795179703.4591327,
-    "ast_hash": "94e49f1403865e6e74b748bc206e32a6",
-    "semantic_hash": "94e49f1403865e6e74b748bc206e32a6"
+    "mtime": 1798098074.624177,
+    "seen": 1798818102.3206484,
+    "ast_hash": "5c4111ba9e466e5260c49621b4af24e4",
+    "semantic_hash": "5c4111ba9e466e5260c49621b4af24e4"
   },
   "audio/piano/Fs3.mp3": {
-    "mtime": 1795179033.4417691,
-    "seen": 1795179703.459135,
-    "ast_hash": "d9e8459da3320131e5a39155c2f86278",
-    "semantic_hash": "d9e8459da3320131e5a39155c2f86278"
+    "mtime": 1798098075.1117973,
+    "seen": 1798818102.3206503,
+    "ast_hash": "65e8e9fc38d94f29efe87a7de119c88b",
+    "semantic_hash": "65e8e9fc38d94f29efe87a7de119c88b"
   },
   "audio/piano/Fs4.mp3": {
-    "mtime": 1795179036.00395,
-    "seen": 1795179703.4591372,
-    "ast_hash": "210c4652fcf4a271a12d91fb3b1b7247",
-    "semantic_hash": "210c4652fcf4a271a12d91fb3b1b7247"
+    "mtime": 1798098075.6199434,
+    "seen": 1798818102.3206515,
+    "ast_hash": "22647b26e031844991189dc297c08b3c",
+    "semantic_hash": "22647b26e031844991189dc297c08b3c"
   },
   "audio/piano/Fs5.mp3": {
-    "mtime": 1795179038.46402,
-    "seen": 1795179703.4591389,
-    "ast_hash": "3a213fc21fa03d96c5706f5c54353c10",
-    "semantic_hash": "3a213fc21fa03d96c5706f5c54353c10"
+    "mtime": 1798098077.2097712,
+    "seen": 1798818102.3206532,
+    "ast_hash": "c00847785aaaec9ad9c776c8b813fdbf",
+    "semantic_hash": "c00847785aaaec9ad9c776c8b813fdbf"
   },
   "js/lyrics-tools.js": {
     "mtime": 1796925534.8267162,
@@ -382,5 +382,65 @@
     "seen": 1797774230.881675,
     "ast_hash": "021b138627dc7cdfce42cd8b71159d93",
     "semantic_hash": "021b138627dc7cdfce42cd8b71159d93"
+  },
+  ".vscode/settings.json": {
+    "mtime": 1798467803.38057,
+    "seen": 1798818102.3204346,
+    "ast_hash": "19751b2a32e46d1ba1477f357123a898",
+    "semantic_hash": "19751b2a32e46d1ba1477f357123a898"
+  },
+  "api/psalm.js": {
+    "mtime": 1798779139.0313106,
+    "seen": 1798818102.320501,
+    "ast_hash": "4b0a7ba07fd4c49b7793a5364f09cd91",
+    "semantic_hash": "4b0a7ba07fd4c49b7793a5364f09cd91"
+  },
+  "data/psalms-seed.json": {
+    "mtime": 1798779100.822974,
+    "seen": 1798818102.3205106,
+    "ast_hash": "630b7770191a33e130d87fca40206b68",
+    "semantic_hash": "630b7770191a33e130d87fca40206b68"
+  },
+  "all_seasons_choir_logo_white_transparent.png": {
+    "mtime": 1798029446.8821304,
+    "seen": 1798818102.3205662,
+    "ast_hash": "10ed0ede67770769d71e3e93ecb50278",
+    "semantic_hash": "10ed0ede67770769d71e3e93ecb50278"
+  },
+  "android/app/src/main/res/drawable/splash_logo.png": {
+    "mtime": 1796486932.1343713,
+    "seen": 1798818102.320568,
+    "ast_hash": "1cb9b3d7ab3e249af3daa4f6d40ab99f",
+    "semantic_hash": "1cb9b3d7ab3e249af3daa4f6d40ab99f"
+  },
+  "asclogo_black.png": {
+    "mtime": 1788659182.7065353,
+    "seen": 1798818102.3206065,
+    "ast_hash": "7893400bbe9acf9115ef914f4563e9fd",
+    "semantic_hash": "7893400bbe9acf9115ef914f4563e9fd"
+  },
+  "icons/NEWER LOGO.png": {
+    "mtime": 1796486855.029169,
+    "seen": 1798818102.3206093,
+    "ast_hash": "d3488c95a25bf9bb01ddb6432ed8e23b",
+    "semantic_hash": "d3488c95a25bf9bb01ddb6432ed8e23b"
+  },
+  "icons/choir-logo-white.webp": {
+    "mtime": 1798029674.654454,
+    "seen": 1798818102.3206108,
+    "ast_hash": "dc0fe714d5bf7ddc5450d8cc7ac8a733",
+    "semantic_hash": "dc0fe714d5bf7ddc5450d8cc7ac8a733"
+  },
+  "icons/shrine-logo.webp": {
+    "mtime": 1798029671.187611,
+    "seen": 1798818102.3206213,
+    "ast_hash": "9a76feb2a3c372f944ead980517254ad",
+    "semantic_hash": "9a76feb2a3c372f944ead980517254ad"
+  },
+  "st_vincent_ferrer_logo_transparent.png": {
+    "mtime": 1798029333.6669004,
+    "seen": 1798818102.3206232,
+    "ast_hash": "2a7e80a26aef5ea9569bb4f97cf5f79f",
+    "semantic_hash": "2a7e80a26aef5ea9569bb4f97cf5f79f"
   }
 }
