@@ -4044,7 +4044,8 @@ function showToast(msg, opts){
   t.addEventListener('touchmove', (e)=>{ if(isDraggingToast && e.touches && e.touches.length === 1){ if(e.cancelable) e.preventDefault(); moveDrag(e.touches[0].clientY); } }, { passive: false });
   t.addEventListener('touchend', endDrag, { passive: true });
   t.addEventListener('touchcancel', endDrag, { passive: true });
-  t.addEventListener('pointerdown', (e)=>{ if(e.pointerType !== 'touch' && e.button === 0){ startDrag(e.clientY, e.target); try{ t.setPointerCapture(e.pointerId); }catch(err){} } });
+  // (2026-07-13) never setPointerCapture when clicking toast Undo button; prev: stole uBtn click
+  t.addEventListener('pointerdown', (e)=>{ if(e.pointerType !== 'touch' && e.button === 0){ if(e.target && e.target.closest && e.target.closest('button')) return; startDrag(e.clientY, e.target); if(isDraggingToast){ try{ t.setPointerCapture(e.pointerId); }catch(err){} } } });
   t.addEventListener('pointermove', (e)=>{ if(e.pointerType !== 'touch') moveDrag(e.clientY); });
   t.addEventListener('pointerup', (e)=>{ if(e.pointerType !== 'touch') endDrag(); });
 
@@ -6724,6 +6725,9 @@ function openViewer(id, fromSetlistId, preferredMassPart){
     startAutoscroll(song, false);
   }
   render();
+  if(song && isPsalmSong(song) && !isPrayersOfFaithfulSong(song)){
+    autoApplyTodayPsalmToSong(song);
+  }
 }
 // (2026-07-13) resolve virtual PPT Mass response items alongside real songs; prev: state.songs only
 function currentSong(){
@@ -7969,6 +7973,298 @@ function getPsalmSlots(song){
   if(!slots[0] && song && song.psalmLyrics) slots[0] = song.psalmLyrics;
   return slots;
 }
+// (2026-07-13) offline-cached daily Psalm fetcher (Sulugoon Bisaya & Universalis PH English); prev: manual paste only
+const PSALM_CAL_CACHE_KEY = 'cbp_psalm_cal_cache_v1';
+function formatIsoDateLocal(d){
+  const dt = d instanceof Date ? d : new Date();
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function shiftIsoDate(isoStr, deltaDays){
+  const p = String(isoStr || formatIsoDateLocal(new Date())).split('-').map(Number);
+  const dt = new Date(p[0], (p[1] || 1) - 1, (p[2] || 1) + deltaDays);
+  return formatIsoDateLocal(dt);
+}
+function getSundayIsoDate(offsetWeeks){
+  const now = new Date();
+  const day = now.getDay();
+  const diff = (day === 0 ? 0 : 7 - day) + (offsetWeeks || 0) * 7;
+  return formatIsoDateLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff));
+}
+function formatFriendlyIsoDate(isoStr){
+  const p = String(isoStr || '').split('-').map(Number);
+  if(p.length < 3 || !p[0]) return isoStr;
+  const dt = new Date(p[0], p[1] - 1, p[2]);
+  return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+function getPsalmCalCache(){
+  try{ const raw = localStorage.getItem(PSALM_CAL_CACHE_KEY); return raw ? (JSON.parse(raw) || {}) : {}; }catch(e){ return {}; }
+}
+function savePsalmCalCache(map, pushCloud){
+  try{
+    const keys = Object.keys(map || {});
+    if(keys.length > 90){
+      keys.sort((a,b)=> ((map[b] && map[b].savedAt) || 0) - ((map[a] && map[a].savedAt) || 0));
+      keys.slice(90).forEach(k => delete map[k]);
+    }
+    localStorage.setItem(PSALM_CAL_CACHE_KEY, JSON.stringify(map));
+    if(pushCloud && !isPptOnlyUser() && typeof adapter !== 'undefined' && adapter && typeof adapter.set === 'function'){
+      adapter.set('meta:psalmCalendarCache', JSON.stringify(map)).catch(()=>{});
+    }
+  }catch(e){}
+}
+function psalmCalKey(dateStr, lang, scheduleSlug){
+  return `${lang === 'english' ? 'en' : 'bis'}|${dateStr}${scheduleSlug ? '|' + scheduleSlug : ''}`;
+}
+function decodeHtmlEntitiesPlain(html){
+  const div = document.createElement('div');
+  div.innerHTML = String(html || '');
+  return (div.textContent || div.innerText || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function parseSulugoonPsalmHtml(html, dateStr){
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const feastEl = doc.querySelector('.liturgical-title-main');
+  const feast = feastEl ? feastEl.textContent.replace(/\s+/g, ' ').trim() : '';
+  const [y, m, d] = dateStr.split('-');
+  const schedLinks = [];
+  const schedRe = new RegExp(`/readings/${y}/${m}/${d}/([^/"'?#]+)/?`, 'i');
+  doc.querySelectorAll('a[href]').forEach(a => {
+    const href = a.getAttribute('href') || '';
+    const sm = schedRe.exec(href);
+    if(sm && sm[1] && !schedLinks.some(x => x.slug.toLowerCase() === sm[1].toLowerCase())){
+      schedLinks.push({ slug: sm[1], label: (a.textContent || sm[1]).replace(/\s+/g, ' ').trim() || sm[1] });
+    }
+  });
+  let citation = '', response = '', altResponse = '';
+  const titles = Array.from(doc.querySelectorAll('h3.reading-title, h2.reading-title, h3, h2'));
+  const salmoHdr = titles.find(h => /salmo\s+responsoryo|responsorial\s+psalm/i.test(h.textContent || ''));
+  if(salmoHdr){
+    let node = salmoHdr.nextElementSibling;
+    const foundResps = [];
+    while(node){
+      if(/^H[1-3]$/.test(node.tagName) || node.classList.contains('reading-title')) break;
+      if(!citation && node.classList.contains('reading-citation')) citation = node.textContent.replace(/\s+/g, ' ').trim();
+      if(node.classList.contains('psalm-response')){
+        const rTxt = node.textContent.replace(/\s+/g, ' ').trim();
+        if(rTxt && !foundResps.includes(rTxt)) foundResps.push(rTxt);
+      }
+      if(foundResps.length >= 2 && node.classList.contains('reading-text-paragraph')) break;
+      node = node.nextElementSibling;
+    }
+    if(foundResps.length > 0) response = foundResps[0];
+    if(foundResps.length > 1) altResponse = foundResps[1];
+  }
+  return { feast, citation, response, altResponse, schedules: schedLinks };
+}
+let _univQueue = Promise.resolve();
+function fetchUniversalisJsonp(dateStr){
+  const task = () => new Promise((resolve, reject) => {
+    const ymd = String(dateStr || '').replace(/-/g, '');
+    const script = document.createElement('script');
+    let settled = false;
+    const prevCb = window.universalisCallback;
+    const finish = (ok, val) => {
+      if(settled) return;
+      settled = true;
+      clearTimeout(timer);
+      window.universalisCallback = prevCb;
+      if(script.parentNode) script.remove();
+      ok ? resolve(val) : reject(val);
+    };
+    const timer = setTimeout(() => finish(false, new Error('Timeout loading English Psalm')), 9000);
+    window.universalisCallback = (data) => finish(true, data);
+    script.onerror = () => finish(false, new Error('Could not reach English Lectionary'));
+    script.src = `https://universalis.com/Philippines/${ymd}/jsonpmass.js`;
+    document.head.appendChild(script);
+  });
+  const next = _univQueue.then(task, task);
+  _univQueue = next.catch(()=>{});
+  return next;
+}
+// (2026-07-13) hydrate bundled offline Sulugoon seed + clean no-referrer fetch + /api/psalm fallback & paced preload; prev: burst 4x fetch hit 403
+let _psalmSeedLoaded = false;
+async function ensurePsalmSeedLoaded(){
+  if(_psalmSeedLoaded) return;
+  _psalmSeedLoaded = true;
+  try{
+    const r = await fetch('./data/psalms-seed.json');
+    if(!r.ok) return;
+    const seed = await r.json();
+    if(!seed || typeof seed !== 'object') return;
+    const cache = getPsalmCalCache();
+    let merged = false;
+    Object.keys(seed).forEach(k => {
+      if(!cache[k] || !cache[k].response){ cache[k] = seed[k]; merged = true; }
+    });
+    if(merged) savePsalmCalCache(cache, false);
+  }catch(e){}
+}
+async function fetchPsalmViaApi(dateStr, useLang, scheduleSlug){
+  if(typeof location === 'undefined' || /^file:/i.test(location.protocol)) return null;
+  const qs = `date=${encodeURIComponent(dateStr)}&lang=${encodeURIComponent(useLang)}${scheduleSlug ? '&sched=' + encodeURIComponent(scheduleSlug) : ''}`;
+  try{
+    const r = await fetch(`./api/psalm?${qs}`, { credentials: 'omit' });
+    if(r.ok){
+      const j = await r.json();
+      if(j && j.response) return j;
+    }
+  }catch(e){}
+  return null;
+}
+async function fetchPsalmForDate(dateStr, lang, scheduleSlug, forceRefresh){
+  const useLang = lang === 'english' ? 'english' : 'bisaya';
+  await ensurePsalmSeedLoaded();
+  const cache = getPsalmCalCache();
+  const key = psalmCalKey(dateStr, useLang, scheduleSlug);
+  if(!forceRefresh && cache[key] && cache[key].response){
+    return { ...cache[key], fromCache: true };
+  }
+  if(useLang === 'english'){
+    try{
+      const data = await fetchUniversalisJsonp(dateStr);
+      const ps = data && data.Mass_Ps ? data.Mass_Ps : null;
+      if(!ps || !ps.text) throw new Error('No English Responsorial Psalm found for this date');
+      const doc = new DOMParser().parseFromString(ps.text, 'text/html');
+      const italicEl = doc.querySelector('i, em');
+      const firstDiv = doc.querySelector('div');
+      const response = decodeHtmlEntitiesPlain(italicEl ? italicEl.innerHTML : (firstDiv ? firstDiv.innerHTML : ps.text));
+      const feast = decodeHtmlEntitiesPlain(data.day || '');
+      const citation = decodeHtmlEntitiesPlain(ps.source || '');
+      const entry = { date: dateStr, lang: 'english', schedule: '', schedules: [], feast, citation, response, originalResponse: response, isEdited: false, source: 'PH Lectionary (Universalis)', savedAt: Date.now() };
+      cache[key] = entry;
+      savePsalmCalCache(cache, false);
+      return entry;
+    }catch(enErr){
+      const apiEntry = await fetchPsalmViaApi(dateStr, 'english', '');
+      if(apiEntry){ cache[key] = apiEntry; savePsalmCalCache(cache, false); return apiEntry; }
+      throw enErr;
+    }
+  }
+  const [y, m, d] = dateStr.split('-');
+  const baseUrl = `https://sulugoon.com/readings/${y}/${m}/${d}/` + (scheduleSlug ? `${encodeURIComponent(scheduleSlug)}/` : '');
+  let directEntry = null;
+  let wasNotFound = false;
+  try{
+    const res = await fetch(baseUrl, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if(res.status === 404){ wasNotFound = true; }
+    else if(res.ok){
+      const html = await res.text();
+      let parsed = parseSulugoonPsalmHtml(html, dateStr);
+      let activeSched = scheduleSlug || '';
+      let allScheds = parsed.schedules || [];
+      if(!parsed.response && !scheduleSlug && allScheds.length > 0){
+        const dayOpt = allScheds.find(x => /^day$/i.test(x.slug)) || allScheds[allScheds.length - 1];
+        activeSched = dayOpt.slug;
+        const subRes = await fetch(`https://sulugoon.com/readings/${y}/${m}/${d}/${encodeURIComponent(activeSched)}/`, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if(subRes.ok){ parsed = parseSulugoonPsalmHtml(await subRes.text(), dateStr); }
+      }
+      if(parsed.response){
+        directEntry = {
+          date: dateStr, lang: 'bisaya', schedule: activeSched, schedules: allScheds,
+          feast: parsed.feast, citation: parsed.citation, response: parsed.response,
+          altResponse: parsed.altResponse || '', originalResponse: parsed.response,
+          isEdited: false, source: 'Sulugoon (Bisaya)', savedAt: Date.now()
+        };
+      }
+    }
+  }catch(e){}
+  if(!directEntry && !wasNotFound){
+    directEntry = await fetchPsalmViaApi(dateStr, 'bisaya', scheduleSlug);
+  }
+  if(directEntry){
+    cache[key] = directEntry;
+    if(directEntry.schedule) cache[psalmCalKey(dateStr, 'bisaya', directEntry.schedule)] = directEntry;
+    savePsalmCalCache(cache, false);
+    return directEntry;
+  }
+  if(cache[key] && cache[key].response) return { ...cache[key], fromCache: true };
+  throw new Error(wasNotFound ? ('Sulugoon has not published ' + formatFriendlyIsoDate(dateStr) + ' yet') : ('Could not load ' + formatFriendlyIsoDate(dateStr) + ' — check internet or try again'));
+}
+async function preloadMonthPsalms(baseDateStr, lang, onProgress){
+  await ensurePsalmSeedLoaded();
+  const dates = [];
+  for(let offset = -3; offset <= 28; offset++) dates.push(shiftIsoDate(baseDateStr, offset));
+  let done = 0, okCount = 0, consecutiveMiss = 0;
+  const cacheBefore = getPsalmCalCache();
+  for(let i = 0; i < dates.length; i++){
+    const dt = dates[i];
+    const k = psalmCalKey(dt, lang, '');
+    const alreadyCached = !!(cacheBefore[k] && cacheBefore[k].response);
+    try{
+      await fetchPsalmForDate(dt, lang, '', false);
+      okCount++;
+      consecutiveMiss = 0;
+    }catch(e){
+      if(i >= 3) consecutiveMiss++;
+    }
+    done++;
+    if(onProgress) onProgress(done, dates.length, okCount);
+    if(consecutiveMiss >= 3) break;
+    if(!alreadyCached) await new Promise(r => setTimeout(r, 220));
+  }
+  savePsalmCalCache(getPsalmCalCache(), true);
+  return { total: dates.length, okCount };
+}
+// (2026-07-13) automatic daily Psalm background sync & auto-load into P1; prev: manual Date button only
+function getAutoDailyPsalmEnabled(){
+  try{ return localStorage.getItem('ui:psalmAutoDaily') !== '0'; }catch(e){ return true; }
+}
+function setAutoDailyPsalmEnabled(enabled){
+  try{ localStorage.setItem('ui:psalmAutoDaily', enabled ? '1' : '0'); }catch(e){}
+}
+let _psalmAutoSyncRunning = false;
+async function autoSyncDailyPsalmsInBackground(force){
+  if(_psalmAutoSyncRunning || isPptOnlyUser()) return;
+  if(typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const now = Date.now();
+  let lastAt = 0;
+  try{ lastAt = parseInt(localStorage.getItem('cbp_last_psalm_autosync_at') || '0', 10) || 0; }catch(e){}
+  if(!force && (now - lastAt) < 4 * 60 * 60 * 1000) return;
+  _psalmAutoSyncRunning = true;
+  try{
+    await ensurePsalmSeedLoaded();
+    const lang = getMassLang();
+    const todayIso = formatIsoDateLocal(new Date());
+    const targets = [...new Set([todayIso, shiftIsoDate(todayIso, 1), getSundayIsoDate(0)])];
+    for(const dt of targets){
+      try{ await fetchPsalmForDate(dt, lang, '', false); }catch(e){}
+      await new Promise(r => setTimeout(r, 180));
+    }
+    try{ localStorage.setItem('cbp_last_psalm_autosync_at', String(Date.now())); }catch(e){}
+  }finally{ _psalmAutoSyncRunning = false; }
+}
+async function autoApplyTodayPsalmToSong(song){
+  if(!song || !isPsalmSong(song) || isPrayersOfFaithfulSong(song) || isPptOnlyUser()) return;
+  if(!getAutoDailyPsalmEnabled()) return;
+  const todayIso = formatIsoDateLocal(new Date());
+  const curLang = getMassLang();
+  if(song.psalmManualDate === todayIso && song.psalmAutoLang === curLang) return;
+  if(song.psalmAutoDate === todayIso && song.psalmAutoLang === curLang) return;
+  try{
+    const entry = await fetchPsalmForDate(todayIso, curLang, '', false);
+    if(!entry || !entry.response) return;
+    const live = state.songs.find(s => s.id === song.id) || song;
+    if(live.psalmManualDate === todayIso && live.psalmAutoLang === curLang) return;
+    const slots = getPsalmSlots(live);
+    const prevP1 = String(slots[0] || '').trim();
+    if(prevP1 !== entry.response.trim()){
+      slots[0] = entry.response;
+      live.psalmSlots = slots;
+      live.psalmLyrics = entry.response;
+      if(state.currentId === live.id && state.psalmActiveSlot === 0) state.psalmMiniSlideIndex = 0;
+    }
+    live.psalmAutoDate = todayIso;
+    live.psalmAutoLang = curLang;
+    try{ LocalAdapter.save('song:' + live.id, live); }catch(e){}
+    Store.saveSong(live).catch(()=>{});
+    if(state.view === 'viewer' && state.currentId === live.id && !state.psalmEditing){
+      renderViewer();
+    }
+  }catch(e){}
+}
+
 // (2026-07-13) render split-screen Psalm / Prayers of the Faithful response panel; prev: Psalm only
 function renderPsalmSplitPanelHtml(song){
   if(!hasSplitResponsePanel(song)) return '';
@@ -8013,9 +8309,14 @@ function renderPsalmSplitPanelHtml(song){
           </div>
           ${realCount > 0 ? `<span class="psalm-split-counter" id="psalm-mini-counter">${state.psalmMiniSlideIndex + 1}/${slides.length}</span>` : ''}
         </div>
-        <div class="psalm-split-actions">
-          <button type="button" class="psalm-mini-btn" id="psalm-btn-edit">${isEditing ? 'Done' : (lyrics ? 'Edit' : 'Paste')}</button>
-        </div>
+        <!-- (2026-07-13) calendar date-fetcher, quick-paste & edit icon buttons in Psalm header; prev: paste & edit only -->
+        ${isPptOnlyUser() ? '' : `<div class="psalm-split-actions">
+          ${(!isEditing && !isPrayerPanel) ? `<button type="button" class="psalm-mini-btn" id="psalm-btn-calendar" title="Load Psalm by Date (Sulugoon / English)" aria-label="Load Psalm by Date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg><span>Date</span></button>` : ''}
+          ${!isEditing ? `<button type="button" class="psalm-mini-btn is-icon-only" id="psalm-btn-quick-paste" title="Smart Paste from Clipboard" aria-label="Smart Paste from Clipboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg></button>` : ''}
+          <button type="button" class="psalm-mini-btn ${isEditing ? 'is-primary' : ''}" id="psalm-btn-edit" title="${isEditing ? 'Save & Close' : (lyrics ? 'Edit or Auto-Paste' : 'Paste')}">
+            ${isEditing ? `${iconCheck()}<span>Done</span>` : `${iconEdit()}<span>${lyrics ? 'Edit' : 'Paste'}</span>`}
+          </button>
+        </div>`}
       </div>
       <div class="psalm-split-body">
         ${isEditing ? `
@@ -11856,7 +12157,11 @@ function renderViewer(){
       const nextSlots = getPsalmSlots(song);
       nextSlots[activeSlot] = txt;
       song.psalmSlots = nextSlots;
-      if(activeSlot === 0) song.psalmLyrics = txt;
+      if(activeSlot === 0){
+        song.psalmLyrics = txt;
+        song.psalmManualDate = formatIsoDateLocal(new Date());
+        song.psalmAutoLang = getMassLang();
+      }
       // (2026-07-13) also sync Prayers of the Faithful edits into song.body; prev: psalmSlots only
       if(isPrayersOfFaithfulSong(song) && String(txt || '').trim()){
         song.body = applyPrayerResponseToBody(song.body || '', txt);
@@ -11938,7 +12243,88 @@ function renderViewer(){
       renderViewer();
       showToast('Added Psalm slot P' + nextSlots.length);
     };
-    // (2026-07-13) auto-paste clipboard on Paste button when Psalm slot is empty; prev: opened empty textarea
+    // (2026-07-13) smart liturgical clipboard detection + 1-tap auto-paste with Undo; prev: empty-slot only
+    const isPrayerSlot = isPrayersOfFaithfulSong(song);
+    const slotTag = (isPrayerSlot ? 'R' : 'P') + (activeSlot + 1);
+    const normClip = (txt) => String(txt || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const isValidLiturgicalClip = (raw) => {
+      const txt = String(raw || '').trim();
+      if(txt.length < 8 || txt.length > 420) return false;
+      const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if(lines.length === 0 || lines.length > 8) return false;
+      if(/(?:https?:\/\/|www\.|@\w+\.|[a-z]:\\|\{\s*"|function\s+\w|=>|<\/?[a-z]+>)/i.test(txt)) return false;
+      if(lines.some(l => /^>/.test(l) || classifyLine(l) === 'chord')) return false;
+      const words = txt.split(/\s+/).filter(w => /[a-zA-Z]/.test(w));
+      if(words.length < 2) return false;
+      if(isPrayerSlot && txt.length > 260) return false;
+      return true;
+    };
+    // (2026-07-13) snapshot prev slot+body & restore live song on Undo; prev: stale closure & skipped body
+    const applyClipboardWithUndo = (clipText) => {
+      const targetSongId = song.id;
+      const targetSlot = activeSlot;
+      const prevText = (getPsalmSlots(song)[targetSlot] || '');
+      const prevBody = song.body || '';
+      state.psalmPanelCollapsed = false;
+      savePsalmLyrics(clipText);
+      try{ LocalAdapter.save('song:' + song.id, song); }catch(e){}
+      window._lastAutoPastedPsalmClip = normClip(clipText);
+      state.psalmEditing = false;
+      state.psalmMiniSlideIndex = 0;
+      renderViewer();
+      showToast('Pasted into ' + slotTag, {
+        undo: ()=>{
+          const liveSong = state.songs.find(s => s.id === targetSongId) || song;
+          const restoredSlots = getPsalmSlots(liveSong);
+          restoredSlots[targetSlot] = prevText;
+          liveSong.psalmSlots = restoredSlots;
+          if(targetSlot === 0) liveSong.psalmLyrics = prevText;
+          if(isPrayersOfFaithfulSong(liveSong)) liveSong.body = prevBody;
+          try{ LocalAdapter.save('song:' + liveSong.id, liveSong); }catch(e){}
+          Store.saveSong(liveSong).catch(()=>{});
+          state.psalmActiveSlot = targetSlot;
+          state.psalmMiniSlideIndex = 0;
+          renderViewer();
+          showToast('Restored ' + slotTag);
+        }
+      });
+    };
+    // (2026-07-13) open Psalm Date Calendar modal; prev: none
+    const calBtn = document.getElementById('psalm-btn-calendar');
+    if(calBtn){
+      calBtn.onclick = (e)=>{
+        e.stopPropagation();
+        const initDate = state.lastPsalmCalDate || formatIsoDateLocal(new Date());
+        const initLang = getMassLang();
+        state.modal = { type: 'psalm-calendar', songId: song.id, activeSlot, date: initDate, lang: initLang, schedule: '', loading: true, entry: null, error: '', preloadProgress: '' };
+        renderViewer();
+      };
+    }
+    const quickPasteBtn = document.getElementById('psalm-btn-quick-paste');
+    if(quickPasteBtn){
+      quickPasteBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if(!navigator.clipboard || typeof navigator.clipboard.readText !== 'function'){
+          state.psalmPanelCollapsed = false; state.psalmEditing = true; renderViewer();
+          showToast('Paste directly into the box');
+          return;
+        }
+        try{
+          const clip = (await navigator.clipboard.readText() || '').trim();
+          if(!clip){ showToast('Clipboard is empty'); return; }
+          if(!isValidLiturgicalClip(clip)){
+            showToast('Clipboard does not look like a ' + (isPrayerSlot ? 'Prayer response' : 'Psalm') + ' — tap Edit to paste manually');
+            return;
+          }
+          const curTxt = (getPsalmSlots(song)[activeSlot] || '').trim();
+          if(normClip(clip) === normClip(curTxt)){ showToast(slotTag + ' already matches clipboard'); return; }
+          applyClipboardWithUndo(clip);
+        }catch(err){
+          state.psalmPanelCollapsed = false; state.psalmEditing = true; renderViewer();
+          showToast('Allow clipboard or paste directly');
+        }
+      };
+    }
     const editBtn = document.getElementById('psalm-btn-edit');
     if(editBtn) editBtn.onclick = async ()=>{
       if(state.psalmEditing){
@@ -11948,18 +12334,13 @@ function renderViewer(){
         renderViewer();
         return;
       }
-      const curSlots = getPsalmSlots(song);
-      const isSlotEmpty = !(curSlots[activeSlot] && String(curSlots[activeSlot]).trim());
-      if(isSlotEmpty && navigator.clipboard && typeof navigator.clipboard.readText === 'function'){
+      const curTxt = (getPsalmSlots(song)[activeSlot] || '').trim();
+      if(navigator.clipboard && typeof navigator.clipboard.readText === 'function'){
         try{
           const clip = (await navigator.clipboard.readText() || '').trim();
-          if(clip){
-            state.psalmPanelCollapsed = false;
-            savePsalmLyrics(clip);
-            state.psalmEditing = false;
-            state.psalmMiniSlideIndex = 0;
-            renderViewer();
-            showToast('Pasted into Psalm P' + (activeSlot + 1));
+          const nClip = normClip(clip);
+          if(clip && isValidLiturgicalClip(clip) && nClip !== normClip(curTxt) && nClip !== window._lastAutoPastedPsalmClip){
+            applyClipboardWithUndo(clip);
             return;
           }
         }catch(e){}
@@ -11967,6 +12348,7 @@ function renderViewer(){
       state.psalmPanelCollapsed = false;
       state.psalmEditing = true;
       renderViewer();
+      requestAnimationFrame(()=>{ const ta = document.getElementById('psalm-lyrics-input'); if(ta){ ta.focus(); ta.select(); } });
     };
     const saveBtn = document.getElementById('psalm-btn-save');
     if(saveBtn) saveBtn.onclick = ()=>{
@@ -15146,6 +15528,102 @@ function modalHtml(){
     const blocked = ['song-context','edit-folder','confirm-rename-folder','categories','sort-folders','massparts','edit-cue','new-setlist','rename-setlist','trash-bin','batch-add-folder','batch-add-setlist','export-gsma','setlist-chips-toggle'];
     if(blocked.includes(state.modal.type)){ state.modal = null; return ''; }
   }
+  // (2026-07-13) date-based Responsorial Psalm calendar & offline cache modal; prev: none
+  if(state.modal.type === 'psalm-calendar'){
+    const m = state.modal;
+    const curDate = m.date || formatIsoDateLocal(new Date());
+    const curLang = m.lang === 'english' ? 'english' : 'bisaya';
+    const todayIso = formatIsoDateLocal(new Date());
+    const yestIso = shiftIsoDate(todayIso, -1);
+    const thisSunIso = getSundayIsoDate(0);
+    const nextSunIso = getSundayIsoDate(1);
+    const cacheMap = getPsalmCalCache();
+    const langPrefix = curLang === 'english' ? 'en|' : 'bis|';
+    const cachedEntries = Object.keys(cacheMap)
+      .filter(k => k.startsWith(langPrefix) && k.split('|').length === 2 && cacheMap[k] && cacheMap[k].response)
+      .map(k => cacheMap[k])
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+      .slice(0, 35);
+    const entry = m.entry;
+    const scheds = (entry && Array.isArray(entry.schedules)) ? entry.schedules : [];
+    const draftVal = (m.draftText !== undefined && m.draftText !== null) ? m.draftText : (entry ? entry.response : '');
+    const slotLabel = 'P' + ((m.activeSlot || 0) + 1);
+    return `
+      <div class="modal-backdrop center" id="modal-bg">
+        <!-- (2026-07-13) refined compact daily Psalm calendar layout; prev: stacked rows & floating X -->
+        <div class="modal card psalm-cal-modal">
+          <div class="psalm-cal-head">
+            <div style="min-width:0;flex:1;">
+              <h3 style="margin:0;font-size:15px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Daily Psalm</h3>
+              <div style="font-size:11px;color:var(--text-dim);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${curLang === 'english' ? 'PH Lectionary &middot; English' : 'Sulugoon &middot; Bisaya'}</div>
+            </div>
+            <div class="psalm-cal-head-right">
+              <div class="mass-lang-toggle is-compact" id="psalm-cal-lang-toggle" data-lang="${curLang}" role="group" aria-label="Psalm language">
+                <span class="mass-lang-thumb" aria-hidden="true"></span>
+                <button type="button" class="mass-lang-opt" data-cal-lang="bisaya">BIS</button>
+                <button type="button" class="mass-lang-opt" data-cal-lang="english">ENG</button>
+              </div>
+              <button type="button" class="psalm-cal-close" id="modal-x" aria-label="Close">${iconClose()}</button>
+            </div>
+          </div>
+          <div class="psalm-cal-body">
+            <div class="psalm-cal-datebar">
+              <button type="button" class="psalm-cal-nav-btn" id="psalm-cal-prev" title="Previous day">&lsaquo;</button>
+              <input type="date" class="psalm-cal-date-input" id="psalm-cal-date" value="${escapeHtml(curDate)}"/>
+              <button type="button" class="psalm-cal-nav-btn" id="psalm-cal-next" title="Next day">&rsaquo;</button>
+            </div>
+            <div class="psalm-cal-quick-grid">
+              <button type="button" class="psalm-cal-chip ${curDate===yestIso?'is-active':''}" data-cal-jump="${yestIso}">Yesterday</button>
+              <button type="button" class="psalm-cal-chip ${curDate===todayIso?'is-active':''}" data-cal-jump="${todayIso}">Today</button>
+              <button type="button" class="psalm-cal-chip ${curDate===thisSunIso?'is-active':''}" data-cal-jump="${thisSunIso}">This Sun</button>
+              <button type="button" class="psalm-cal-chip ${curDate===nextSunIso?'is-active':''}" data-cal-jump="${nextSunIso}">Next Sun</button>
+            </div>
+            ${scheds.length > 1 ? `
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-size:10.5px;font-weight:700;color:var(--text-dim);">Mass:</span>
+                ${scheds.map(sc => `<button type="button" class="psalm-cal-chip ${(entry && entry.schedule===sc.slug)?'is-active':''}" data-cal-sched="${escapeHtml(sc.slug)}" style="padding:0 10px;">${escapeHtml(sc.label)}</button>`).join('')}
+              </div>` : ''}
+            <div class="psalm-cal-card">
+              ${m.loading ? `<div style="padding:22px 0;text-align:center;font-size:12.5px;color:var(--text-dim);">Loading ${escapeHtml(formatFriendlyIsoDate(curDate))}...</div>` : (m.error ? `<div style="padding:14px 0;text-align:center;font-size:12px;color:#fca5a5;">${escapeHtml(m.error)}</div>` : `
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px;">
+                  <div style="min-width:0;">
+                    <div style="font-size:12.5px;font-weight:800;color:var(--accent);line-height:1.3;">${escapeHtml((entry && entry.feast) || formatFriendlyIsoDate(curDate))}</div>
+                    <div style="font-size:11px;color:var(--text-dim);margin-top:2px;">${escapeHtml(formatFriendlyIsoDate(curDate))}${entry && entry.citation ? ' &middot; ' + escapeHtml(entry.citation) : ''}</div>
+                  </div>
+                  ${entry && entry.isEdited ? `<button type="button" class="psalm-cal-chip" id="psalm-cal-reset-orig" style="height:24px;padding:0 8px;font-size:10px;flex-shrink:0;">Reset</button>` : ''}
+                </div>
+                <textarea class="psalm-cal-textarea" id="psalm-cal-textarea" placeholder="Tap to edit Psalm response...">${escapeHtml(draftVal)}</textarea>
+                ${entry && entry.altResponse ? `<div style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--text-dim);"><span>Alt:</span><button type="button" class="psalm-cal-chip" id="psalm-cal-use-alt" style="height:24px;padding:0 9px;font-size:10.5px;">${escapeHtml(entry.altResponse)}</button></div>` : ''}
+              `)}
+            </div>
+            <div class="psalm-cal-sec-head">
+              <span style="font-size:10.5px;font-weight:800;color:var(--text-dim);letter-spacing:0.5px;text-transform:uppercase;">Offline Saved (${cachedEntries.length})</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="psalm-cal-chip ${getAutoDailyPsalmEnabled()?'is-active':''}" id="psalm-cal-auto-toggle" title="Automatically fetch & load Today's Psalm" style="height:24px;padding:0 8px;font-size:10.5px;">Auto Today: ${getAutoDailyPsalmEnabled()?'ON':'OFF'}</button>
+                <button type="button" class="psalm-cal-preload-link" id="psalm-cal-preload-btn" ${m.preloadProgress ? 'disabled' : ''}>
+                ${m.preloadProgress ? escapeHtml(m.preloadProgress) : '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Save Month</span>'}
+              </button>
+              </div>
+            </div>
+            ${cachedEntries.length > 0 ? `
+              <div class="psalm-cal-cached-list">
+                ${cachedEntries.map(ce => `
+                  <button type="button" class="psalm-cal-cached-row ${ce.date===curDate?'is-selected':''}" data-cal-pick-cached="${escapeHtml(ce.date)}">
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-size:11px;font-weight:800;color:var(--accent);">${escapeHtml(formatFriendlyIsoDate(ce.date))}${ce.isEdited ? ' &middot; Edited' : ''}</div>
+                      <div style="font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">${escapeHtml(ce.response)}</div>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>` : ''}
+          </div>
+          <div class="psalm-cal-foot">
+            <button type="button" class="btn btn-secondary" id="modal-cancel-btn" style="flex:0 0 92px;min-height:40px;font-size:13px;font-weight:700;">Close</button>
+            <button type="button" class="btn btn-primary" id="psalm-cal-apply-btn" ${(m.loading || (!draftVal && !entry)) ? 'disabled' : ''} style="flex:1;min-height:40px;font-size:13px;font-weight:800;">Load into ${slotLabel}</button>
+          </div>
+        </div>
+      </div>`;
+  }
   // (2026-07-13) modal to toggle setlist tabs in folder chips row; prev: none
   if(state.modal.type === 'setlist-chips-toggle'){
     const setlistRows = state.setlists.map(sl=>{
@@ -16209,6 +16687,169 @@ function closeActiveModal(){
 function wireModal(){
   const bg = document.getElementById('modal-bg');
   if(!bg) return;
+  // (2026-07-13) wire psalm-calendar modal with priority isolation; prev: none
+  if(state.modal && state.modal.type === 'psalm-calendar'){
+    const m = state.modal;
+    const triggerLoad = (nextDate, nextLang, nextSched, forceRef) => {
+      m.date = nextDate || m.date;
+      m.lang = nextLang || m.lang;
+      m.schedule = nextSched || '';
+      state.lastPsalmCalDate = m.date;
+      m.loading = true;
+      m.error = '';
+      m.draftText = null;
+      const reqId = (m._reqId || 0) + 1;
+      m._reqId = reqId;
+      renderViewer();
+      fetchPsalmForDate(m.date, m.lang, m.schedule, !!forceRef).then(entry => {
+        if(!state.modal || state.modal.type !== 'psalm-calendar' || state.modal._reqId !== reqId) return;
+        state.modal.loading = false;
+        state.modal.entry = entry;
+        state.modal.draftText = entry.response || '';
+        state.modal.error = '';
+        renderViewer();
+      }).catch(err => {
+        if(!state.modal || state.modal.type !== 'psalm-calendar' || state.modal._reqId !== reqId) return;
+        state.modal.loading = false;
+        state.modal.entry = null;
+        state.modal.error = (err && err.message) ? err.message : 'Could not fetch Psalm (check internet or pick a cached date)';
+        renderViewer();
+      });
+    };
+    if(m.loading && !m._startedInitial){
+      m._startedInitial = true;
+      triggerLoad(m.date, m.lang, m.schedule, false);
+    }
+    const closeCal = ()=>{ closeActiveModal(); };
+    const xBtn = document.getElementById('modal-x');
+    if(xBtn) xBtn.onclick = (e)=>{ e.stopPropagation(); closeCal(); };
+    const cancelBtn = document.getElementById('modal-cancel-btn');
+    if(cancelBtn) cancelBtn.onclick = (e)=>{ e.stopPropagation(); closeCal(); };
+    bg.onclick = (e)=>{ if(e.target === bg) closeCal(); };
+    const prevBtn = document.getElementById('psalm-cal-prev');
+    if(prevBtn) prevBtn.onclick = ()=> triggerLoad(shiftIsoDate(m.date, -1), m.lang, '', false);
+    const nextBtn = document.getElementById('psalm-cal-next');
+    if(nextBtn) nextBtn.onclick = ()=> triggerLoad(shiftIsoDate(m.date, 1), m.lang, '', false);
+    const dateInp = document.getElementById('psalm-cal-date');
+    if(dateInp) dateInp.onchange = (e)=>{ if(e.target.value) triggerLoad(e.target.value, m.lang, '', false); };
+    bg.querySelectorAll('[data-cal-jump]').forEach(b => { b.onclick = ()=> triggerLoad(b.dataset.calJump, m.lang, '', false); });
+    bg.querySelectorAll('[data-cal-sched]').forEach(b => { b.onclick = ()=> triggerLoad(m.date, m.lang, b.dataset.calSched, true); });
+    bg.querySelectorAll('[data-cal-lang]').forEach(b => { b.onclick = ()=> { if(b.dataset.calLang !== m.lang) triggerLoad(m.date, b.dataset.calLang, '', false); }; });
+    bg.querySelectorAll('[data-cal-pick-cached]').forEach(b => { b.onclick = ()=> triggerLoad(b.dataset.calPickCached, m.lang, '', false); });
+    const taEl = document.getElementById('psalm-cal-textarea');
+    if(taEl) taEl.oninput = (e)=>{ m.draftText = e.target.value; };
+    const altBtn = document.getElementById('psalm-cal-use-alt');
+    if(altBtn && m.entry && m.entry.altResponse){
+      altBtn.onclick = ()=>{ m.draftText = m.entry.altResponse; if(taEl) taEl.value = m.draftText; };
+    }
+    const resetOrigBtn = document.getElementById('psalm-cal-reset-orig');
+    if(resetOrigBtn && m.entry && m.entry.originalResponse){
+      resetOrigBtn.onclick = ()=>{
+        m.entry.response = m.entry.originalResponse;
+        m.entry.isEdited = false;
+        m.draftText = m.entry.originalResponse;
+        const cm = getPsalmCalCache();
+        cm[psalmCalKey(m.date, m.lang, m.schedule)] = m.entry;
+        savePsalmCalCache(cm, true);
+        renderViewer();
+      };
+    }
+    const autoToggleBtn = document.getElementById('psalm-cal-auto-toggle');
+    if(autoToggleBtn){
+      autoToggleBtn.onclick = ()=>{
+        const next = !getAutoDailyPsalmEnabled();
+        setAutoDailyPsalmEnabled(next);
+        renderViewer();
+        showToast('Auto Today Psalm: ' + (next ? 'ON' : 'OFF'));
+      };
+    }
+    const preloadBtn = document.getElementById('psalm-cal-preload-btn');
+    if(preloadBtn){
+      preloadBtn.onclick = async ()=>{
+        preloadBtn.disabled = true;
+        m.preloadProgress = 'Caching 0/32...';
+        preloadBtn.textContent = m.preloadProgress;
+        try{
+          const res = await preloadMonthPsalms(m.date || formatIsoDateLocal(new Date()), m.lang, (done, tot) => {
+            if(state.modal && state.modal.type === 'psalm-calendar'){
+              state.modal.preloadProgress = `Caching ${done}/${tot}...`;
+              const pb = document.getElementById('psalm-cal-preload-btn');
+              if(pb) pb.textContent = state.modal.preloadProgress;
+            }
+          });
+          if(state.modal && state.modal.type === 'psalm-calendar'){
+            state.modal.preloadProgress = '';
+            renderViewer();
+          }
+          showToast(`Saved ${res.okCount} daily Psalms offline`);
+        }catch(err){
+          if(state.modal && state.modal.type === 'psalm-calendar'){ state.modal.preloadProgress = ''; renderViewer(); }
+          showToast('Could not preload month — check internet');
+        }
+      };
+    }
+    const applyBtn = document.getElementById('psalm-cal-apply-btn');
+    if(applyBtn){
+      applyBtn.onclick = ()=>{
+        const finalTxt = String((taEl ? taEl.value : m.draftText) || '').trim();
+        if(!finalTxt) return;
+        if(m.entry){
+          const wasEdited = m.entry.originalResponse && finalTxt !== m.entry.originalResponse;
+          m.entry.response = finalTxt;
+          m.entry.isEdited = !!wasEdited;
+          m.entry.savedAt = Date.now();
+          const cm = getPsalmCalCache();
+          cm[psalmCalKey(m.date, m.lang, m.schedule)] = m.entry;
+          if(m.entry.schedule) cm[psalmCalKey(m.date, m.lang, '')] = m.entry;
+          savePsalmCalCache(cm, true);
+        }
+        const targetSong = state.songs.find(s => s.id === m.songId) || currentSong();
+        const targetSlot = m.activeSlot || 0;
+        if(targetSong){
+          const slots = getPsalmSlots(targetSong);
+          const prevText = slots[targetSlot] || '';
+          slots[targetSlot] = finalTxt;
+          targetSong.psalmSlots = slots;
+          if(targetSlot === 0){
+            targetSong.psalmLyrics = finalTxt;
+            const todayIso = formatIsoDateLocal(new Date());
+            if(m.date === todayIso && !(m.entry && m.entry.isEdited)){
+              targetSong.psalmAutoDate = todayIso;
+              delete targetSong.psalmManualDate;
+            } else {
+              targetSong.psalmManualDate = todayIso;
+            }
+            targetSong.psalmAutoLang = m.lang;
+          }
+          try{ LocalAdapter.save('song:' + targetSong.id, targetSong); }catch(e){}
+          Store.saveSong(targetSong).catch(()=>{});
+          state.psalmActiveSlot = targetSlot;
+          state.psalmMiniSlideIndex = 0;
+          state.psalmEditing = false;
+          const slotTag = 'P' + (targetSlot + 1);
+          closeActiveModal();
+          showToast(`Loaded ${formatFriendlyIsoDate(m.date)} into ${slotTag}`, {
+            undo: ()=>{
+              const ls = state.songs.find(s => s.id === targetSong.id) || targetSong;
+              const rs = getPsalmSlots(ls);
+              rs[targetSlot] = prevText;
+              ls.psalmSlots = rs;
+              if(targetSlot === 0) ls.psalmLyrics = prevText;
+              try{ LocalAdapter.save('song:' + ls.id, ls); }catch(e){}
+              Store.saveSong(ls).catch(()=>{});
+              state.psalmActiveSlot = targetSlot;
+              state.psalmMiniSlideIndex = 0;
+              renderViewer();
+              showToast('Restored ' + slotTag);
+            }
+          });
+        } else {
+          closeActiveModal();
+        }
+      };
+    }
+    return;
+  }
   // (2026-07-13) wire edit-cue modal first with Bisaya/English key & optimistic save; prev: bottom of wireModal
   if(state.modal && state.modal.type === 'edit-cue'){
     const { massPartKey, cueDraft } = state.modal;
@@ -18096,6 +18737,7 @@ function subscribeRealtimeSync(){
     render();
     seedIfEmpty().catch(()=>{});
     loadAll().catch(()=>{});
+    setTimeout(()=>{ autoSyncDailyPsalmsInBackground(false).catch(()=>{}); }, 1800);
   }
 })();
 

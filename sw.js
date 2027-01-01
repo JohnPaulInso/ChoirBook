@@ -1,5 +1,5 @@
-// (2026-07-13) bump cache v292 for sidebar app logo beside My Songbook; prev: v291
-const CACHE_NAME = 'songbook-shell-v292';
+// (2026-07-13) bump cache v298 for automatic daily Psalm background sync & Auto-Today toggle; prev: v297
+const CACHE_NAME = 'songbook-shell-v298';
 const SHELL_FILES = [
   './index.html',
   './css/fonts.css',
@@ -14,6 +14,7 @@ const SHELL_FILES = [
   './js/app.js',
   './js/firebase-config.js',
   './manifest.json',
+  './data/psalms-seed.json',
   './favicon.ico',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -61,7 +62,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-  if (url.origin.includes('firestore.googleapis.com') || url.origin.includes('identitytoolkit.googleapis.com') || url.origin.includes('securetoken.googleapis.com')) {
+  if (url.origin.includes('firestore.googleapis.com') || url.origin.includes('identitytoolkit.googleapis.com') || url.origin.includes('securetoken.googleapis.com') || url.origin.includes('sulugoon.com') || url.origin.includes('universalis.com')) {
     return;
   }
   // (2026-07-13) network-first for html/js/css so updates load on 1st refresh; prev: cache-first
